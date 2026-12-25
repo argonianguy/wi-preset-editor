@@ -22,7 +22,7 @@ in `README.md`; this file is for working on the code.
 - `tools/build-data.py`: refreshes the morph-name catalog and the "New" template embedded in `index.html` from preset JSONs; rebuild the app afterwards
 - `tools/.cache/` (ignored): `WickedIsland.usmap`, Oodle, `CUE4Parse-Natives.so`
 - `tools/package.sh`: the download for users, `dist/wi-preset-editor-<version>-linux-x64.tar.gz` (ignored). `tools/licenses.py` collects the licenses for it. In the package, the mappings, Oodle and `models/` are next to the editor (`CacheDir`, `ModelsDir` in `Game.cs`).
-- `.github/workflows/linux.yml`: runs `package.sh` for pull requests and `main`. It builds in an Ubuntu 22.04 container, so that the programs also run on older systems (glibc).
+- `.github/workflows/linux.yml`: runs `package.sh` for version tags, or by hand on any branch (Actions > Linux build > Run workflow), e.g. after changing dependencies or the packaging. It builds in an Ubuntu 22.04 container, so that the programs also run on older systems (glibc).
 - `models/` (ignored): export output. `all` deletes and rewrites `tex/` and `hair/`.
 
 ## Commands
