@@ -309,6 +309,9 @@ int ExportAll(string outDir)
             var file = $"hair/{i:00}_{daName}.glb";
             Glb.Write(Path.Combine(outDir, file), daName, ex.Mesh);
             entry["file"] = file;
+            // the placement baked into the vertices (UE space, rows): the editor needs it to apply a preset's hairTransform
+            var place = rel * bodyHead;
+            entry["place"] = Arr(new JsonNode?[] { place.M11, place.M12, place.M13, place.M21, place.M22, place.M23, place.M31, place.M32, place.M33, place.M41, place.M42, place.M43 });
             entry["mesh"] = Path.GetFileName(Game.PackagePath(meshAsset));
             var mats = new JsonObject();
             foreach (var m in ex.Dto.Materials)

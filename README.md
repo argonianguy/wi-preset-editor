@@ -6,7 +6,7 @@ An unofficial desktop editor for **Wicked Island** character presets. Move the s
 ![The editor with one of the game's presets open](screenshot.png)
 
 - Body and face sliders, with the names the game uses
-- Hairstyle, hair, skin and eye colours, makeup and lipstick
+- Hairstyle, hair position and size, hair, skin and eye colours, makeup and lipstick
 - Tattoos, including your own, and glowing eyes and tattoos
 - The pose and idle animation of the game's character-creation screen (with pause), or a plain A-pose
 - A raw JSON view for everything else
