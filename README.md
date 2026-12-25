@@ -3,8 +3,11 @@
 An unofficial desktop editor for **Wicked Island** character presets. Move the sliders, see the character change in
 3D, and save straight into the game's preset folder.
 
+![The editor with one of the game's presets open](screenshot.png)
+
 - Body and face sliders, with the names the game uses
 - Hairstyle, hair, skin and eye colours, makeup and lipstick
+- Tattoos, including your own, and glowing eyes and tattoos
 - The pose and idle animation of the game's character-creation screen (with pause), or a plain A-pose
 - A raw JSON view for everything else
 
@@ -108,6 +111,14 @@ You can change both later with **Folders…**.
 
 **Game light** approximates the light and colour grading of the game's character-creation screen; **Studio** is an even, bright light for judging shapes. Colours still differ somewhat from the game, and its jiggle physics aren't reproduced.
 
+### Tattoos
+
+Add and place tattoos at the bottom of the **Appearance** tab. All tattoos of a character share one colour and one glow
+(**Tattoo Color**, **Tattoo Emissive**). A black tattoo can't glow.
+
+To use your own, save it as `Tattoo_<name>.png` with a transparent background in the game's preset folder. Only the
+transparency counts: the colour comes from the preset.
+
 ### Where presets are stored
 
 - Linux: `steamapps/compatdata/1943730/pfx/drive_c/users/steamuser/AppData/Local/WickedIsland/Saved`, in the Steam
@@ -129,6 +140,7 @@ Unreal Engine version, the exporter may need an update first (`GAME_UE5_8` in `t
 | `missing …/WickedIsland.usmap` | Do step 1, and check the file's name and place. |
 | `Wicked Island wasn't found in any Steam library` | Pass the folder with `--game`. |
 | The export fails after a game update | The mappings are out of date: repeat step 1. |
+| **Add tattoo** is greyed out | The model was exported with an older version. Export it again (step 2). |
 | There's no **Animated** button | The animation wasn't exported. Run `build-natives.sh`, then export again. |
 | `The models folder needs a catalog.json` | Choose the `models` folder itself, after a finished export. |
 

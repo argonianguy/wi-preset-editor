@@ -325,11 +325,13 @@ int ExportAll(string outDir)
     catalog["hair"] = hair;
 
     // pubic hair masks (pubicHairIndex), applied by the game through its tattoo layer; index 0 is "none"
-    // names only (for the editor's index sliders): eyeColor*Index -> EyeColor, makeupMaskIndex -> MakeupMasks
+    // names only (for the editor's index sliders): makeupMaskIndex -> MakeupMasks
     JsonArray Names(string prop) => Arr((cc[prop]?.AsArray() ?? []).Select(m => (JsonNode?)Path.GetFileName(Game.PackagePath(RefPath(m)))));
+    // eyeColorIndex: the texture of both whole eyes
+    catalog["eyeTextures"] = Arr((cc["EyeTexture"]?.AsArray() ?? []).Select(t => (JsonNode?)store.Export(RefPath(t))));
     catalog["eyeColors"] = Names("EyeColor");
     catalog["makeupMasks"] = Names("MakeupMasks");
-    // eye colours: each EyeColor material's iris texture (a full iris disc, pupil to rim)
+    // eyeColors / eyeIris (not used by the editor): each EyeColor material's iris texture (a full iris disc, pupil to rim)
     // An empty override (MI_Female_Eye_Brown) means the eye master's (M_EyeRefractive) default iris.
     const string DefaultIris = "/Game/_Game/Materials/HumanSKin/MaterialLibrary/EpicEyes/Textures/T_Iris001_01_D";
     catalog["eyeIris"] = Arr((cc["EyeColor"]?.AsArray() ?? []).Select(m =>
@@ -354,6 +356,15 @@ int ExportAll(string outDir)
     }));
     if (cc["PubicHairColor"] is JsonObject pc) catalog["defaultPubicColor"] = Arr(new[] { pc["R"], pc["G"], pc["B"] }.Select(x => x?.DeepClone()));
 
+    // tattoos: name -> texture, from the game instance's table (only the alpha channel is used, as the mask)
+    var tattoos = new JsonObject();
+    foreach (var t in Defaults("/Game/EasySurvivalRPG/Blueprints/Game/GameInstance/BP_GameInstance")["Static Project Tattoos"]?.AsArray() ?? [])
+        if (t?["Key"]?.GetValue<string>() is { } key && store.Export(RefPath(t["Value"]), png: true) is { } file) tattoos[key] = file;
+    catalog["tattoos"] = tattoos;
+    // eyes: where eyeEmissiveColor * eyeEmissiveStrength glows
+    foreach (var (slot, mp) in bodyMatPaths)
+        if (bodyMats[slot] is JsonObject entry && TextureStore.TextureParams(provider, mp).TryGetValue("EmissiveMask", out var glow))
+            entry["glowMask"] = store.Export(glow, png: true);
     // colour-grading LUT of the character-creation screen (post-process volume of /Game/Levels/MainMenu2)
     catalog["menuLut"] = store.Export("/Game/CustomAssets/LUT/T_LUT_Filmic2_Menu", png: true);
 
