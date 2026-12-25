@@ -82,6 +82,13 @@
   .row input[type=color] { width: 100%; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; }
   .row input[type=checkbox] { justify-self: start; accent-color: var(--accent); }
   .row.wide code { grid-column: 3 / 6; color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row.pick select { grid-column: 3 / 6; min-width: 0; width: 100%; }
+  .tattoos { margin-top: 12px; }
+  .tattoos .toolbar { justify-content: space-between; }
+  .tattoos summary { font-weight: 400; }
+  .tattoos summary .x { float: right; padding: 0; width: 20px; height: 20px; line-height: 1; background: transparent; border-color: transparent; color: var(--dim); }
+  .tattoos summary .x:hover { color: var(--warn); }
+  .tattoos details .row { padding-left: 8px; }
   .note { color: var(--dim); font-size: 12px; margin: 6px 0 10px; }
   textarea#raw { width: 100%; height: calc(100% - 50px); min-height: 300px; font: 12px/1.4 ui-monospace, monospace; }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel2);
@@ -263,6 +270,7 @@ async function pickFolders() {
 }
 async function listPresets() {
   const es = await invoke('list_dir', { path: FOLDERS.presets });
+  noteCustomTattoos(es);
   return es.filter(e => !e.dir && /\.json$/i.test(e.name))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
@@ -722,7 +730,7 @@ async function openModels() {
   try { CAT = JSON.parse(await (await readModelFile('catalog.json')).text()); }
   catch { CAT = null; toast('No catalog.json in the models folder. Run tools/wi-export “all” first.', 6000); return false; }
   try {
-    texCache.clear(); hairCache.clear();
+    texCache.clear(); hairCache.clear(); tattooTex.clear(); tattooSig = null;
     SKIN = await loadSkin();
     await loadLut();
     renderPoseMenu();
@@ -762,9 +770,9 @@ function setTex(mat, slot, rel, srgb) {
 }
 
 let skinMaterials = [];
-let torsoLayers = null, faceLayers = null, faceLips = null, eyeUniforms = null;
+let torsoLayers = null, faceLayers = null, faceLips = null;
 function setupBodyMaterials(root) {
-  skinMaterials = []; torsoLayers = faceLayers = faceLips = eyeUniforms = null;
+  skinMaterials = []; torsoLayers = faceLayers = faceLips = eyeMaterial = null; tattooSig = null;
   const mats = CAT?.bodyMaterials || {};
   root.traverse((o) => {
     if (!o.isMesh) return;
@@ -780,11 +788,12 @@ function setupBodyMaterials(root) {
     const mat = new THREE.MeshStandardMaterial({ name, roughness: /eye/.test(n) ? 0.25 : 0.55 });
     setTex(mat, 'map', entry.diffuse, true);
     setTex(mat, 'normalMap', entry.normal, false);
-    if (/eye/.test(n)) eyeUniforms = addIrisLayer(mat);
+    if (/eye/.test(n)) { eyeMaterial = mat; eyeDefault = entry.diffuse; addEyeGlow(mat); loadEyeGlow(entry.glowMask); }
     else {
       mat.userData.part = /face|head/.test(n) ? 'face' : /torso/.test(n) ? 'torso' : /arm/.test(n) ? 'arms' : /leg/.test(n) ? 'legs' : null;
-      if (mat.userData.part === 'torso') torsoLayers = addColorLayers(mat, 1);        // pubic hair
-      if (mat.userData.part === 'face') { faceLayers = addColorLayers(mat, 2); faceLips = entry.lips || null; }   // makeup, lipstick
+      const part = mat.userData.part, layers = addColorLayers(mat, { torso: 1, face: 2 }[part] || 0, part);
+      if (part === 'torso') torsoLayers = layers;        // pubic hair
+      if (part === 'face') { faceLayers = layers; faceLips = entry.lips || null; }   // makeup, lipstick
       skinMaterials.push(mat);
     }
     o.material = mat;
@@ -792,13 +801,21 @@ function setupBodyMaterials(root) {
 }
 
 // ---------- colour layers on skin: mask (UV space of that body part) * strength blends a colour over the diffuse ----------
-// Torso: pubic hair (PubicHairMasks, applied by the game through its tattoo layer, pubicHairColor).
+// All parts: tattoos (see below), under the others. Torso: pubic hair (PubicHairMasks, pubicHairColor; the game uses the
+// torso material's makeup layer for it).
 // Face: makeup (MakeupMasks, makeupCOlor; its alpha is the strength) and lipstick (the face's "Lips Mask",
 // lipStickColor, lipStickIntensity), mirroring the face material's MakeupMask/MakeupColor and Lips Mask/Lipstick params.
-function addColorLayers(mat, count) {
+function addColorLayers(mat, count, part) {
   const layers = Array.from({ length: count }, () => ({ map: { value: null }, color: { value: new THREE.Color() }, amt: { value: 0 }, rel: null, loaded: null, want: 0 }));
   mat.onBeforeCompile = (sh) => {
     let decl = '', code = '';
+    if (part) {
+      Object.assign(sh.uniforms, { tattooMask: tattooMasks[part], tattooColor: tattooUniforms.color, tattooGlow: tattooUniforms.glow });
+      decl += 'uniform sampler2D tattooMask; uniform vec3 tattooColor; uniform float tattooGlow;\n';
+      code += `{ float t = texture2D( tattooMask, vMapUv ).r;
+        diffuseColor.rgb = mix( diffuseColor.rgb, tattooColor, t );
+        totalEmissiveRadiance += tattooColor * tattooGlow * t; }\n`;
+    }
     layers.forEach((l, i) => {
       Object.assign(sh.uniforms, { [`layerMap${i}`]: l.map, [`layerColor${i}`]: l.color, [`layerAmt${i}`]: l.amt });
       decl += `uniform sampler2D layerMap${i};\nuniform vec3 layerColor${i};\nuniform float layerAmt${i};\n`;
@@ -808,7 +825,7 @@ function addColorLayers(mat, count) {
       .replace('#include <common>', '#include <common>\n' + decl)
       .replace('#include <map_fragment>', `#include <map_fragment>\n#if defined( USE_MAP )\n${code}#endif`);
   };
-  mat.customProgramCacheKey = () => `wi-skin-layers-${count}`;
+  mat.customProgramCacheKey = () => `wi-skin-layers-${count}-${part ? 'tattoos' : ''}`;
   return layers;
 }
 function setColorLayer(layer, rel, rgb, amount) {
@@ -832,63 +849,126 @@ function updateColorLayers() {
   setColorLayer(faceLayers?.[1], faceLips, rgbOf(S.doc.lipStickColor), Math.min(1, S.doc.lipStickIntensity ?? 0));
 }
 
+// ---------- tattoos ----------
+// Like the game's TattooComponent: every entry of tattooData is drawn into a 1024x1024 mask of its body part (UV space),
+// in order; the skin material blends tattooColor over the skin by that mask and adds tattooColor * tattooEmissive as glow
+// (one colour and glow for all tattoos; the entries' own color / emissiveness aren't used, nor is tattooOpacity).
+// The formulas are those of the compiled shaders of M_Add_TempMaterial (placement) and M_Skin_Revamp.
+const TATTOO_PARTS = { Torso: 'torso', Face: 'face', Arms: 'arms', Legs: 'legs' };
+const tattooMasks = Object.fromEntries(Object.values(TATTOO_PARTS).map(p => [p, { value: null }]));
+const tattooUniforms = { color: { value: new THREE.Color(0) }, glow: { value: 0 } };
+const tattooTargets = {}, tattooTex = new Map();
+let tattooSig = null, tattooRun = 0, customTattoos = new Map();      // lower-case name -> { name, file, mtime }
+// Old presets have an object path instead of a name: ".../UseMe-Torso.UseMe-Torso'" -> "UseMe-Torso"
+const tattooName = (t) => t?.tattoName || (/\/([^/]*)$/.exec(t?.texture || '')?.[1] ?? '').split('.').pop().split("'")[0];
+function tattooSource(name) {
+  const k = name.toLowerCase(), builtin = Object.keys(CAT?.tattoos || {}).find(n => n.toLowerCase() === k);
+  if (builtin) return join(FOLDERS.models, CAT.tattoos[builtin]);
+  const c = customTattoos.get(k);
+  return c ? inPresets(c.file) : null;
+}
+// The player's own tattoos: Tattoo_<name>.png in the game's Saved folder. Called with each listing of the presets folder.
+function noteCustomTattoos(entries) {
+  const found = new Map();
+  for (const e of entries) {
+    const m = !e.dir && /^Tattoo_(.+)\.png$/i.exec(e.name);
+    if (m) found.set(m[1].toLowerCase(), { name: m[1], file: e.name, mtime: e.mtime });
+  }
+  if (JSON.stringify([...found]) === JSON.stringify([...customTattoos])) return;
+  for (const c of [...customTattoos.values(), ...found.values()]) tattooTex.delete(inPresets(c.file));
+  customTattoos = found; tattooSig = null;
+  if (CAT) { updateTattoos(); renderLook(); }
+}
+function loadTattoo(path) {
+  if (!tattooTex.has(path)) tattooTex.set(path, (async () => {
+    const url = URL.createObjectURL(await (await readUrl(path)).blob());
+    try {
+      const t = await new THREE.TextureLoader().loadAsync(url);
+      t.flipY = false; t.colorSpace = THREE.NoColorSpace;      // edges are clamped (three's default), as in the game
+      t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.needsUpdate = true;
+      return t;
+    } finally { URL.revokeObjectURL(url); }
+  })().catch(e => { console.warn('tattoo', path, e); return null; }));
+  return tattooTex.get(path);
+}
+let tattooStamp = null;
+function drawTattoos(part, list) {
+  if (!list.length) { tattooMasks[part].value = null; return; }
+  tattooStamp ??= (() => {
+    const material = new THREE.ShaderMaterial({
+      uniforms: { map: { value: null }, offset: { value: new THREE.Vector2() }, scale: { value: 1 }, angle: { value: 0 }, opacity: { value: 1 } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+      fragmentShader: `uniform sampler2D map; uniform vec2 offset; uniform float scale; uniform float angle; uniform float opacity; varying vec2 vUv;
+        void main() {
+          vec2 p = ( vUv + offset - 0.5 ) / scale;
+          float c = cos( angle ), s = sin( angle );
+          float a = texture2D( map, vec2( 0.5 + p.x * c - p.y * s, 0.5 + p.x * s + p.y * c ) ).a;
+          gl_FragColor = vec4( vec3( a * opacity ), a );
+        }`,
+      depthTest: false, depthWrite: false, toneMapped: false, transparent: true,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    });
+    return fullScreenPass(material);
+  })();
+  const target = tattooTargets[part] ??= new THREE.WebGLRenderTarget(1024, 1024, { depthBuffer: false, generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+  const autoClear = renderer.autoClear;
+  renderer.setRenderTarget(target); renderer.autoClear = false;
+  renderer.setClearColor(0x000000, 1); renderer.clear();
+  for (const [t, map] of list) {
+    const u = tattooStamp.material.uniforms, num = (v, d) => Number.isFinite(v) ? v : d;
+    u.map.value = map; u.offset.value.set(num(t.texturePanning?.x, 0), num(t.texturePanning?.y, 0));
+    u.scale.value = num(t.scale, 1); u.angle.value = num(t.rotation, 0) * 2 * Math.PI;      // rotation: in full turns
+    u.opacity.value = Math.min(1, Math.max(0, num(t.opacity, 1)));
+    tattooStamp.render();
+  }
+  renderer.setRenderTarget(null); renderer.autoClear = autoClear;
+  tattooMasks[part].value = target.texture;
+}
+async function updateTattoos() {
+  if (!CAT) return;
+  tattooUniforms.color.value.setRGB(...rgbOf(S.doc.tattooColor), THREE.LinearSRGBColorSpace);
+  tattooUniforms.glow.value = Math.max(0, S.doc.tattooEmissive || 0);
+  const data = Array.isArray(S.doc.tattooData) ? S.doc.tattooData : [];
+  const sig = JSON.stringify(data);
+  if (sig === tattooSig) return;
+  tattooSig = sig;
+  const run = ++tattooRun, copy = structuredClone(data);
+  const maps = await Promise.all(copy.map(t => { const src = t && t.scale !== 0 && tattooSource(tattooName(t)); return src ? loadTattoo(src) : null; }));
+  if (run !== tattooRun) return;      // a newer edit is on its way
+  for (const [name, part] of Object.entries(TATTOO_PARTS))
+    drawTattoos(part, copy.map((t, i) => [t, maps[i]]).filter(([t, m]) => m && t.bodypart === name));
+}
+
+// ---------- eye glow: eyeEmissiveColor * eyeEmissiveStrength where the eye material's EmissiveMask is (the irises) ----------
+const eyeGlow = { map: { value: null }, color: { value: new THREE.Vector3() } };
+function loadEyeGlow(rel) {
+  eyeGlow.map.value = null;
+  if (rel) loadTex(rel, false).then(t => { eyeGlow.map.value = t; });
+}
+function updateEyeGlow() {
+  const k = Math.max(0, S.doc.eyeEmissiveStrength || 0);
+  eyeGlow.color.value.set(...rgbOf(S.doc.eyeEmissiveColor).map(x => x * k));
+}
+
 // ---------- eye colour ----------
-// The body's eyes use a Daz texture whose bottom-left / bottom-right tiles hold the irises (u < 0.5 = the
-// character's right eye, u > 0.5 = left). The game's eye colours are full-disc iris textures, so the visible
-// iris band of each tile (pupil edge DAZ_PUPIL to limbus DAZ_RIM, measured) is remapped radially onto the
-// chosen iris texture's pupil..rim band (measured per texture by the exporter).
-function addIrisLayer(mat) {
-  const u = {
-    irisMapL: { value: null }, irisMapR: { value: null }, irisOnL: { value: 0 }, irisOnR: { value: 0 },
-    irisBandL: { value: new THREE.Vector2(0.24, 0.49) }, irisBandR: { value: new THREE.Vector2(0.24, 0.49) },
-    relL: null, relR: null,
-  };
+// eyeColorIndex picks a texture for both whole eyes (EyeTexture in the CustomizationComponent), as the character-creation
+// screen does. Some presets have eyeColorLeftIndex / eyeColorRightIndex as well: the game doesn't read them.
+let eyeMaterial = null, eyeDefault = null;
+function addEyeGlow(mat) {
   mat.onBeforeCompile = (sh) => {
-    for (const k of ['irisMapL', 'irisMapR', 'irisOnL', 'irisOnR', 'irisBandL', 'irisBandR']) sh.uniforms[k] = u[k];
+    sh.uniforms.eyeGlowMap = eyeGlow.map; sh.uniforms.eyeGlowColor = eyeGlow.color;
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D irisMapL; uniform sampler2D irisMapR;
-        uniform float irisOnL; uniform float irisOnR;
-        uniform vec2 irisBandL; uniform vec2 irisBandR;
-        #define DAZ_PUPIL 0.072
-        #define DAZ_RIM 0.200`)
+      .replace('#include <common>', '#include <common>\nuniform sampler2D eyeGlowMap; uniform vec3 eyeGlowColor;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         #if defined( USE_MAP )
-        if ( vMapUv.y > 0.5 ) {
-          bool left = vMapUv.x > 0.5;
-          vec2 d = vMapUv - ( left ? vec2( 0.7483, 0.7449 ) : vec2( 0.2503, 0.7456 ) );
-          float r = length( d );
-          float on = left ? irisOnL : irisOnR;
-          if ( on > 0.5 && r > DAZ_PUPIL && r < DAZ_RIM ) {
-            vec2 band = left ? irisBandL : irisBandR;
-            float rr = mix( band.x, band.y, ( r - DAZ_PUPIL ) / ( DAZ_RIM - DAZ_PUPIL ) );
-            vec2 iuv = vec2( 0.5 ) + d / max( r, 1e-5 ) * rr;
-            vec3 iris = left ? texture2D( irisMapL, iuv ).rgb : texture2D( irisMapR, iuv ).rgb;
-            diffuseColor.rgb = mix( diffuseColor.rgb, iris, smoothstep( DAZ_RIM, DAZ_RIM - 0.012, r ) );
-          }
-        }
+        totalEmissiveRadiance += eyeGlowColor * texture2D( eyeGlowMap, vMapUv ).rgb;
         #endif`);
   };
-  mat.customProgramCacheKey = () => 'wi-eye-iris';
-  return u;
+  mat.customProgramCacheKey = () => 'wi-eye-glow';
 }
 function updateEyes() {
-  if (!eyeUniforms || !CAT) return;
-  const both = S.doc.eyeColorIndex;
-  const set = (side, idx) => {
-    const e = CAT.eyeIris?.[idx];
-    const rel = e?.tex || null;
-    eyeUniforms['rel' + side] = rel;
-    if (!rel) { eyeUniforms['irisOn' + side].value = 0; return; }
-    eyeUniforms['irisBand' + side].value.set(e.pupil ?? 0.24, e.rim ?? 0.49);
-    loadTex(rel, true).then(t => {
-      if (!t || eyeUniforms['rel' + side] !== rel) return;
-      eyeUniforms['irisMap' + side].value = t; eyeUniforms['irisOn' + side].value = 1;
-    });
-  };
-  // presets use either eyeColorIndex (both eyes) or eyeColorLeftIndex/eyeColorRightIndex
-  set('L', S.doc.eyeColorLeftIndex ?? both);
-  set('R', S.doc.eyeColorRightIndex ?? both);
+  if (eyeMaterial) setTex(eyeMaterial, 'map', CAT?.eyeTextures?.[S.doc.eyeColorIndex ?? 0] || eyeDefault, true);
 }
 
 // ---------- hair ----------
@@ -1097,17 +1177,19 @@ const prettyKey = (k) => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c =
 // Index fields: how many entries the game's table has (from the catalog; fallbacks match the current game)
 // and what entry i is called.
 const shortName = (p) => p?.split('/').pop().replace(/\.(png|jpg)$/, '');
+const EYE_NAMES = { ZephyrEyes05: 'light blue', ZephyrEyes01: 'brown', ZephyrEyes02: 'hazel', ZephyrEyes06: 'purple', ZephyrEyes03: 'grey',
+  ZephyrEyes04: 'green', ZephyrEyes07: 'red', ZephyrEyes08: 'yellow' };
 const INDEX_TABLES = {
   hairTypeIndex:      { count: () => CAT?.hair?.length ?? 41, name: (i) => CAT?.hair?.[i]?.name?.replace(/^DA_/, '') },
   skinTextureIndex:   { count: () => CAT?.skinSets?.length ?? 6, name: (i) => shortName(CAT?.skinSets?.[i]?.face?.diffuse)?.replace(/[_.].*$/, '') },
   pubicHairIndex:     { count: () => CAT?.pubicMasks?.length ?? 14, name: (i) => i === 0 ? 'none' : shortName(CAT?.pubicMasks?.[i])?.replace(/^Tattoo_Pubic_Hair_|_Mask$/g, '') },
-  eyeColorIndex:      { count: () => CAT?.eyeColors?.length ?? 10, name: (i) => CAT?.eyeColors?.[i]?.replace(/^MI_(Female_)?Eye_?/, '') },
-  eyeColorLeftIndex:  { count: () => CAT?.eyeColors?.length ?? 10, name: (i) => CAT?.eyeColors?.[i]?.replace(/^MI_(Female_)?Eye_?/, '') },
-  eyeColorRightIndex: { count: () => CAT?.eyeColors?.length ?? 10, name: (i) => CAT?.eyeColors?.[i]?.replace(/^MI_(Female_)?Eye_?/, '') },
+  eyeColorIndex:      { count: () => CAT?.eyeTextures?.length ?? 8, name: (i) => { const n = shortName(CAT?.eyeTextures?.[i]); return EYE_NAMES[n] || n; } },
+  eyeColorLeftIndex:  { count: () => 10, name: () => 'not used by the game' },
+  eyeColorRightIndex: { count: () => 10, name: () => 'not used by the game' },
   makeupMaskIndex:    { count: () => CAT?.makeupMasks?.length ?? 32, name: (i) => CAT?.makeupMasks?.[i] },
 };
 // Slider ranges for the plain number fields (widened automatically if a preset goes beyond them)
-const FLOAT_RANGES = { lipStickIntensity: [0, 1], tattooOpacity: [0, 2], eyeEmissiveStrength: [0, 20], tattooEmissive: [0, 10] };
+const FLOAT_RANGES = { lipStickIntensity: [0, 1], tattooOpacity: [0, 2], eyeEmissiveStrength: [0, 20], tattooEmissive: [0, 7] };
 
 // One row in the same layout as a morph slider: [spacer] [label] [slider] [number] [spacer]
 function sliderRow({ label, title, value, min, max, step, int, onChange, hint }) {
@@ -1135,11 +1217,72 @@ function sliderRow({ label, title, value, min, max, step, int, onChange, hint })
   return row;
 }
 
+// The list of tattoos: which one, where, and how big. Ranges are those of the game's sliders.
+let openTattoo = -1;
+function tattooSection() {
+  const list = Array.isArray(S.doc.tattooData) ? S.doc.tattooData : [];
+  const box = document.createElement('div'); box.className = 'tattoos';
+  const commit = () => { setDirty(); syncRaw(); applyLook(); };
+  const head = document.createElement('div'); head.className = 'toolbar';
+  const title = document.createElement('b'); title.textContent = `Tattoos (${list.length})`;
+  const add = document.createElement('button'); add.textContent = 'Add tattoo';
+  const builtins = Object.keys(CAT?.tattoos || {}).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const customs = [...customTattoos.values()].map(c => c.name);
+  add.disabled = !builtins.length && !customs.length;
+  add.title = add.disabled ? 'No tattoos in the models folder: run the exporter again' : 'Tattoos share one colour and glow (Tattoo Color, Tattoo Emissive)';
+  add.onclick = () => {
+    if (!Array.isArray(S.doc.tattooData)) S.doc.tattooData = [];
+    if (!isColor(S.doc.tattooColor)) S.doc.tattooColor = { r: 0, g: 0, b: 0, a: 1 };
+    if (typeof S.doc.tattooEmissive !== 'number') S.doc.tattooEmissive = 0;
+    const name = builtins[0] ?? customs[0];
+    S.doc.tattooData.push({ tattoName: name, texture: 'None', texturePanning: { x: 0, y: 0 }, rotation: 0, scale: 1, opacity: 1,
+      bodypart: partFromName(name) || 'Torso', color: { r: 0, g: 0, b: 0, a: 1 }, emissiveness: 0 });
+    openTattoo = S.doc.tattooData.length - 1; commit(); renderLook();
+  };
+  head.append(title, add); box.append(head);
+  // many names say what they're drawn for: "UseMe-Torso", "Heart-Leg"
+  const partFromName = (n) => ({ torso: 'Torso', leg: 'Legs', face: 'Face', arm: 'Arms' })[/-(torso|leg|face|arm)s?$/i.exec(n)?.[1].toLowerCase()];
+  const pick = (label, value, options, onChange) => {
+    const row = document.createElement('div'); row.className = 'row pick';
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = label;
+    const sel = document.createElement('select');
+    for (const [v, text] of options) sel.add(new Option(text, v, false, v === value));
+    sel.onchange = () => onChange(sel.value);
+    row.append(document.createElement('span'), name, sel);
+    return row;
+  };
+  list.forEach((t, i) => {
+    if (!t || typeof t !== 'object') return;
+    const det = document.createElement('details'); det.open = i === openTattoo;
+    const sum = document.createElement('summary'), text = document.createElement('span'), del = document.createElement('button');
+    const current = tattooName(t), known = [...builtins, ...customs].find(n => n.toLowerCase() === current.toLowerCase());
+    text.textContent = `${current || 'no texture'} · ${t.bodypart ?? '?'}${known ? '' : ' (not found)'}`;
+    del.className = 'x'; del.textContent = '×'; del.title = 'Remove this tattoo';
+    del.onclick = (e) => { e.preventDefault(); list.splice(i, 1); openTattoo = -1; commit(); renderLook(); };
+    sum.append(text, del); det.append(sum);
+    det.ontoggle = () => { if (det.open) openTattoo = i; else if (openTattoo === i) openTattoo = -1; };
+    const options = [...(known ? [] : [[current, `${current || 'none'} (not found)`]]), ...customs.map(n => [n, `${n} (yours)`]), ...builtins.map(n => [n, n])];
+    det.append(pick('Tattoo', known ?? current, options, (v) => { t.tattoName = v; t.bodypart = partFromName(v) || t.bodypart; commit(); renderLook(); }));
+    const parts = Object.keys(TATTOO_PARTS);
+    if (!parts.includes(t.bodypart)) parts.unshift(t.bodypart);
+    det.append(pick('Body part', t.bodypart, parts.map(p => [p, p ?? '?']), (v) => { t.bodypart = v; commit(); renderLook(); }));
+    const num = (label, key, min, max, get, set) => det.append(sliderRow({ label, title: key, value: get() ?? 0, min, max, step: '0.005', onChange: (x) => { set(x); commit(); } }));
+    const pan = (k) => [() => t.texturePanning?.[k], (x) => { t.texturePanning = { x: 0, y: 0, ...t.texturePanning, [k]: x }; }];
+    num('X', 'texturePanning.x', -1, 1, ...pan('x'));
+    num('Y', 'texturePanning.y', -1, 1, ...pan('y'));
+    num('Rotation (turns)', 'rotation', -1, 1, () => t.rotation, (x) => { t.rotation = x; });
+    num('Scale', 'scale', 0, 2, () => t.scale ?? 1, (x) => { t.scale = x; });
+    num('Opacity', 'opacity', 0, 1, () => t.opacity ?? 1, (x) => { t.opacity = x; });
+    box.append(det);
+  });
+  return box;
+}
+
 function renderLook() {
   const box = $('lookList'); box.innerHTML = '';
   const commit = () => { setDirty(); syncRaw(); applyLook(); };
   for (const [k, v] of Object.entries(S.doc)) {
-    if (MORPH_SETS.includes(k)) continue;
+    if (MORPH_SETS.includes(k) || k === 'tattooData') continue;
     const label = prettyKey(k).replace(/ Index$/, '');
     if (typeof v === 'number') {
       const table = INDEX_TABLES[k];
@@ -1151,6 +1294,7 @@ function renderLook() {
       } else {
         const [min, max] = FLOAT_RANGES[k] || [0, Math.max(1, Math.ceil(v * 2))];
         box.appendChild(sliderRow({ label, title: k, value: v, min, max, step: '0.01',
+          hint: () => k === 'tattooOpacity' ? 'not used by the game' : '',
           onChange: (x) => { S.doc[k] = x; commit(); } }));
       }
       continue;
@@ -1181,6 +1325,7 @@ function renderLook() {
     }
     box.appendChild(row);
   }
+  box.appendChild(tattooSection());
 }
 
 // ---------- raw ----------
@@ -1246,7 +1391,7 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 // The level's PostProcessVolume as Unreal applies it: grading (gamma, gain, offset) and the ACES film curve in AP1 with
 // slope 0.8 / toe 0.6, then the 16^3 LUT on the sRGB-encoded result. Used by the model's materials in "game" light;
 // "studio" keeps the renderer's tone mapping.
-const film = { wiGame: { value: 0 }, wiExposure: { value: GAME_EXPOSURE }, wiLut: { value: null }, wiLutOn: { value: 0 } };
+const film = { wiGlowPass: { value: 0 }, wiGame: { value: 0 }, wiExposure: { value: GAME_EXPOSURE }, wiLut: { value: null }, wiLutOn: { value: 0 } };
 const FILM_GLSL = `
 uniform float wiGame; uniform float wiExposure; uniform sampler2D wiLut; uniform float wiLutOn;
 const mat3 WI_709_AP1 = mat3(0.613097, 0.070194, 0.020616, 0.339523, 0.916354, 0.109570, 0.047379, 0.013452, 0.869815);
@@ -1297,14 +1442,89 @@ function addFilm(mat) {
     prev?.call(mat, sh, r);
     Object.assign(sh.uniforms, film);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + FILM_GLSL)
-      .replace('#include <tonemapping_fragment>', `if (wiGame > 0.5) gl_FragColor.rgb = wiFilm(gl_FragColor.rgb);
+      .replace('#include <common>', '#include <common>\nuniform float wiGlowPass;\n' + FILM_GLSL)
+      .replace('#include <tonemapping_fragment>', `if (wiGlowPass > 0.5) gl_FragColor.rgb = totalEmissiveRadiance;
+        else if (wiGame > 0.5) gl_FragColor.rgb = wiFilm(gl_FragColor.rgb);
         else {
           #include <tonemapping_fragment>
         }`);
   };
   mat.customProgramCacheKey = () => (prevKey ? prevKey.call(mat) : '') + '|wi-film';
   mat.needsUpdate = true;
+}
+
+// A quad over the whole target: { material, render() }
+function fullScreenPass(material) {
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material), s = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  quad.frustumCulled = false; s.add(quad);
+  return { material, render: () => renderer.render(s, cam) };
+}
+
+// The halo around glowing tattoos and eyes: Unreal's bloom (six blurs of different size, the level's intensity of 2),
+// but only for what glows; the game blooms the whole picture. The model is drawn once more with only its emission,
+// at half resolution, blurred, and laid over the picture. Skipped when nothing glows.
+const BLOOM = {      // per blur: size (% of a 16:9 screen's width) and weight: Unreal's defaults
+  size: [0.3, 1, 2, 10, 30, 64], tint: [0.3465, 0.138, 0.1176, 0.066, 0.066, 0.061], level: [1, 1, 2, 4, 5, 6], intensity: 2,
+};
+let bloom = null;
+function setupBloom() {
+  const target = (o) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, ...o });
+  const vertexShader = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
+  const pass = (uniforms, fragmentShader, o) => fullScreenPass(new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, depthTest: false, depthWrite: false, toneMapped: false, ...o }));
+  bloom = {
+    size: new THREE.Vector2(),
+    src: target({ depthBuffer: true, samples: 4 }),
+    down: Array.from({ length: 5 }, () => target()),      // levels 2..6: 1/4 .. 1/64
+    tmp: BLOOM.size.map(() => target()), out: BLOOM.size.map(() => target()),
+    copy: pass({ map: { value: null } }, 'uniform sampler2D map; varying vec2 vUv; void main() { gl_FragColor = texture2D( map, vUv ); }'),
+    blur: pass({ map: { value: null }, dir: { value: new THREE.Vector2() }, sigma: { value: 1 } }, `
+      uniform sampler2D map; uniform vec2 dir; uniform float sigma; varying vec2 vUv;
+      void main() {
+        vec3 c = vec3( 0.0 ); float w = 0.0;
+        for ( int i = -12; i <= 12; i ++ ) {
+          float x = float( i ), g = exp( -0.5 * x * x / ( sigma * sigma ) );
+          c += g * texture2D( map, vUv + dir * x ).rgb; w += g;
+        }
+        gl_FragColor = vec4( c / w, 1.0 );
+      }`),
+    lay: pass({ ...film, maps: { value: [] }, weights: { value: BLOOM.tint.map(t => t * BLOOM.intensity / 6) } }, `
+      varying vec2 vUv; uniform sampler2D maps[ 6 ]; uniform float weights[ 6 ];
+      ${FILM_GLSL}
+      void main() {
+        vec3 c = weights[ 0 ] * texture2D( maps[ 0 ], vUv ).rgb + weights[ 1 ] * texture2D( maps[ 1 ], vUv ).rgb + weights[ 2 ] * texture2D( maps[ 2 ], vUv ).rgb
+          + weights[ 3 ] * texture2D( maps[ 3 ], vUv ).rgb + weights[ 4 ] * texture2D( maps[ 4 ], vUv ).rgb + weights[ 5 ] * texture2D( maps[ 5 ], vUv ).rgb;
+        c = wiGame > 0.5 ? max( wiFilm( c ) - wiFilm( vec3( 0.0 ) ), 0.0 ) : 1.0 - exp( -c );
+        gl_FragColor = vec4( c, 1.0 );
+        #include <colorspace_fragment>
+      }`, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneMinusDstColorFactor, blendDst: THREE.OneFactor }),      // "screen"
+  };
+}
+const glows = () => eyeGlow.map.value && eyeGlow.color.value.lengthSq() > 0
+  || tattooUniforms.glow.value > 0 && tattooUniforms.color.value.getHex() > 0 && Object.values(tattooMasks).some(m => m.value);
+function renderGlow() {
+  if (!bloom) setupBloom();
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  if (!bloom.size.equals(size)) {
+    bloom.size.copy(size);
+    const fit = (t, level) => t.setSize(Math.max(1, Math.round(size.x / 2 ** level)), Math.max(1, Math.round(size.y / 2 ** level)));
+    fit(bloom.src, 1); bloom.down.forEach((t, i) => fit(t, i + 2));
+    BLOOM.level.forEach((l, i) => { fit(bloom.tmp[i], l); fit(bloom.out[i], l); });
+  }
+  const draw = (pass, target) => { renderer.setRenderTarget(target); pass.render(); };
+  const background = scene.background, gridShown = grid.visible;
+  scene.background = null; grid.visible = false; film.wiGlowPass.value = 1; renderer.shadowMap.autoUpdate = false;
+  renderer.setClearColor(0x000000, 1); renderer.setRenderTarget(bloom.src); renderer.render(scene, camera);
+  scene.background = background; grid.visible = gridShown; film.wiGlowPass.value = 0; renderer.shadowMap.autoUpdate = true;
+  bloom.down.forEach((t, i) => { bloom.copy.material.uniforms.map.value = (i ? bloom.down[i - 1] : bloom.src).texture; draw(bloom.copy, t); });
+  const u = bloom.blur.material.uniforms;
+  BLOOM.size.forEach((percent, i) => {
+    const level = BLOOM.level[i], out = bloom.out[i], width = size.y * 16 / 9 / 2 ** level;
+    u.sigma.value = 0.02 * percent * width / 5.78;      // Unreal: radius = 4 (size scale) * size / 2, falloff exp(-16.7 (x / radius)^2)
+    u.map.value = (level === 1 ? bloom.src : bloom.down[level - 2]).texture; u.dir.value.set(1 / out.width, 0); draw(bloom.blur, bloom.tmp[i]);
+    u.map.value = bloom.tmp[i].texture; u.dir.value.set(0, 1 / out.height); draw(bloom.blur, out);
+  });
+  bloom.lay.material.uniforms.maps.value = bloom.out.map(t => t.texture);
+  renderer.autoClear = false; draw(bloom.lay, null); renderer.autoClear = true;
 }
 async function loadLut() {
   film.wiLut.value?.dispose(); film.wiLut.value = null; film.wiLutOn.value = 0;
@@ -1599,12 +1819,14 @@ function applyLook() {
     if (p) { setTex(m, 'map', p.diffuse, true); setTex(m, 'normalMap', p.normal, false); }
   }
   updateColorLayers();
+  updateTattoos();
   updateEyes();
+  updateEyeGlow();
   updateHair();
 }
 
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => { tickPose(Math.min(0.1, clock.getDelta())); refreshHairShadow(); controls.update(); renderer.render(scene, camera); });
+renderer.setAnimationLoop(() => { tickPose(Math.min(0.1, clock.getDelta())); refreshHairShadow(); controls.update(); renderer.render(scene, camera); if (glows()) renderGlow(); });
 
 // ---------- wiring ----------
 $('btnProject').onclick = async () => { if (await confirmDiscard()) pickFolders(); };

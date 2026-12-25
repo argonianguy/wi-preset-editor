@@ -71,8 +71,17 @@ Buttons Game light (default) and Studio. Game light uses the values of `/Game/Le
 light, and the post-process film curve, grading and LUT (`wiFilm`, `catalog.menuLut`). Sources are in the code comments.
 
 - `GAME_EXPOSURE` is a guess, not yet calibrated: the game uses auto exposure.
-- Left out: sun, bloom, depth of field, subsurface scattering.
+- Left out: sun, bloom (except around glowing eyes and tattoos), depth of field, subsurface scattering.
 - Hair has its own depth material so that shadows respect the cut-out.
+
+### Tattoos and glow
+
+- **Tattoos** (`updateTattoos`, `drawTattoos`): each `tattooData` entry is drawn into a 1024² mask per body part, as `TattooComponent` does. Texture UV = `0.5 + R(rotation * 2π) * (uv + texturePanning - 0.5) / scale`; only the texture's alpha is used, times `opacity`.
+- **Skin:** `mix(base, tattooColor, mask)` below lipstick and makeup, plus emission `tattooColor * tattooEmissive * mask`. The entries' own `color` / `emissiveness` and `tattooOpacity` aren't used by the game's shader.
+- **Names:** `tattoName`, or the last part of `texture` in old presets. Built-in ones: `Static Project Tattoos` in `BP_GameInstance` (`catalog.tattoos`). Custom ones: `Tattoo_<name>.png` in the presets folder.
+- **Eyes:** emission `eyeEmissiveColor * eyeEmissiveStrength * EmissiveMask` (`glowMask` in the catalog). The game's slider goes up to 500.
+- **Halo** (`renderGlow`): only when something glows, the model is drawn again with only its emission, blurred like Unreal's bloom and laid over the picture. The blur sizes are Unreal's defaults from memory, not checked against the game.
+- The formulas come from the game's compiled shaders (`ShaderArchive-*.ushaderbytecode`, DXIL, disassembled with `llvm-dis`); cooked materials contain no graph.
 
 ## Game facts
 
@@ -82,11 +91,11 @@ light, and the post-process film curve, grading and LUT (`wiFilm`, `catalog.menu
 - **Preset index tables:** in the CDO of `/Game/Blueprints/Components/CustomizationComponent`:
   - `HairStyles[41]` ← `hairTypeIndex`
   - `Face/Torso/Arm/Leg Textures` and `Normals[6]` ← `skinTextureIndex`
-  - `EyeColor[10]` ← `eyeColorIndex`, or `eyeColorLeftIndex` / `eyeColorRightIndex`
+  - `EyeTexture[8]` ← `eyeColorIndex` (`catalog.eyeTextures`): one texture for both eyes, replaces the eye material's `ScleraBaseColor`
+  - `EyeColor[10]`: iris materials for separate eye slots (`Eye_L`) that this mesh doesn't have. The editor doesn't use them (`eyeColors` / `eyeIris` in the catalog), and the game doesn't read a preset's `eyeColorLeftIndex` / `eyeColorRightIndex`.
   - `MakeupMasks[32]` ← `makeupMaskIndex` (0 = none). Colour: `makeupCOlor` (the game's spelling), alpha = strength.
   - `PubicHairMasks[14]` ← `pubicHairIndex` (0 = none), in torso UV space
 - **Morph labels:** `Morph Names` (`catalog.morphLabels`) maps morphs to slider labels. Presets sometimes use the label as the key, so both are resolved. Apply in preset order; a later key overwrites an earlier one. A few keys in the game's presets resolve to nothing in the game either.
-- **Eyes:** the Daz eye texture's bottom tiles hold the irises: centre (0.25, 0.745) is the character's right eye, (0.75, 0.745) the left; the visible band is r 0.072–0.2. The editor maps it onto the iris texture's pupil-to-rim band (`catalog.eyeIris`).
 - **Hair colour:** `Root` texture is 0 at the scalp, 1 at the tip: `diffuse * mix(root, tip, Root ^ TipPower)`.
 - **Skin tint:** the preset's `skinTint` is the material's `Base Color`; the default leaves the textures unchanged.
 - **Lipstick:** `lipStickColor` and `lipStickIntensity` apply over the face material's fixed lips mask.
