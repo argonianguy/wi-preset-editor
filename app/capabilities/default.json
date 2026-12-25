@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The editor window: core APIs, the folder dialog and confirmation dialogs",
+  "description": "The editor window: core APIs, closing it, the folder dialog and confirmation dialogs",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
+    "core:window:allow-destroy",
     "dialog:allow-open",
     "dialog:allow-ask",
     "dialog:allow-message"

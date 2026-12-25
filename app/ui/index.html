@@ -619,11 +619,26 @@ function skinInto(dst, src, M) {
 
 // hair hangs off the head bone: its bind placement, then the head's skinning matrix
 const hairM = new THREE.Matrix4();
+// The preset's hairTransform comes before that placement (ComposeTransforms(hairTransform, HairPosition) in the game).
+// It is in the hair mesh's own space (Unreal axes, cm), and the placement is already in the exported vertices:
+// so undo the placement, transform, and place again.
+const UE_TO_GLTF = new THREE.Matrix4().set(0.01, 0, 0, 0, 0, 0, 0.01, 0, 0, 0.01, 0, 0, 0, 0, 0, 1);
+function hairAdjustment(t, place) {
+  const m = new THREE.Matrix4(), num = (v, d) => Number.isFinite(v) ? v : d;
+  if (!t || typeof t !== 'object' || place?.length !== 12) return m;
+  const q = new THREE.Quaternion(num(t.rotation?.x, 0), num(t.rotation?.y, 0), num(t.rotation?.z, 0), num(t.rotation?.w, 1));
+  if (q.lengthSq() < 1e-8) q.identity();
+  m.compose(new THREE.Vector3(num(t.translation?.x, 0), num(t.translation?.y, 0), num(t.translation?.z, 0)), q.normalize(),
+    new THREE.Vector3(num(t.scale3D?.x, 1), num(t.scale3D?.y, 1), num(t.scale3D?.z, 1)));
+  const p = place, toScene = new THREE.Matrix4().set(p[0], p[3], p[6], p[9], p[1], p[4], p[7], p[10], p[2], p[5], p[8], p[11], 0, 0, 0, 1).premultiply(UE_TO_GLTF);
+  return m.premultiply(toScene).multiply(toScene.clone().invert());
+}
 function applyHairPose() {
   if (!hairObj) return;
   if (!hairObj.userData.bindMatrix) hairObj.userData.bindMatrix = hairObj.matrix.clone();
   hairObj.matrixAutoUpdate = false;
   hairObj.matrix.copy(hairObj.userData.bindMatrix);
+  if (hairObj.userData.adjust) hairObj.matrix.premultiply(hairObj.userData.adjust);
   const M = boneMatrices;
   if (M && SKIN.head >= 0) {
     const h = SKIN.head * 12;
@@ -953,7 +968,8 @@ function updateEyeGlow() {
 
 // ---------- eye colour ----------
 // eyeColorIndex picks a texture for both whole eyes (EyeTexture in the CustomizationComponent), as the character-creation
-// screen does. Some presets have eyeColorLeftIndex / eyeColorRightIndex as well: the game doesn't read them.
+// screen does. Older presets have eyeColorLeftIndex / eyeColorRightIndex instead: the game doesn't read them.
+// It ignores an eyeColorIndex past the end of its list (WI_Thicc has 8 of 0-7), so the eyes keep the material's own texture.
 let eyeMaterial = null, eyeDefault = null;
 function addEyeGlow(mat) {
   mat.onBeforeCompile = (sh) => {
@@ -1064,9 +1080,10 @@ async function updateHair() {
     if (want !== null) {
       const obj = await loadHair(entry);
       if (hairShown !== want || !obj) return;
-      hairObj = obj; modelRoot.add(obj); applyHairPose();
+      hairObj = obj; modelRoot.add(obj);
     }
   }
+  if (hairObj) { hairObj.userData.adjust = hairAdjustment(S.doc.hairTransform, entry?.place); applyHairPose(); }
   const lin = (c, fb) => isColor(c) ? [c.r, c.g, c.b] : fb;
   const root = lin(S.doc.hairRootColor, CAT.defaultHairRoot || [1, 1, 1]);
   const tip = lin(S.doc.hairTipColor, CAT.defaultHairTip || root);
@@ -1183,13 +1200,11 @@ const INDEX_TABLES = {
   hairTypeIndex:      { count: () => CAT?.hair?.length ?? 41, name: (i) => CAT?.hair?.[i]?.name?.replace(/^DA_/, '') },
   skinTextureIndex:   { count: () => CAT?.skinSets?.length ?? 6, name: (i) => shortName(CAT?.skinSets?.[i]?.face?.diffuse)?.replace(/[_.].*$/, '') },
   pubicHairIndex:     { count: () => CAT?.pubicMasks?.length ?? 14, name: (i) => i === 0 ? 'none' : shortName(CAT?.pubicMasks?.[i])?.replace(/^Tattoo_Pubic_Hair_|_Mask$/g, '') },
-  eyeColorIndex:      { count: () => CAT?.eyeTextures?.length ?? 8, name: (i) => { const n = shortName(CAT?.eyeTextures?.[i]); return EYE_NAMES[n] || n; } },
-  eyeColorLeftIndex:  { count: () => 10, name: () => 'not used by the game' },
-  eyeColorRightIndex: { count: () => 10, name: () => 'not used by the game' },
+  eyeColorIndex:      { count: () => CAT?.eyeTextures?.length ?? 8, name: (i) => { const n = shortName(CAT?.eyeTextures?.[i]); return EYE_NAMES[n] || n || (CAT?.eyeTextures ? 'default eyes' : undefined); } },
   makeupMaskIndex:    { count: () => CAT?.makeupMasks?.length ?? 32, name: (i) => CAT?.makeupMasks?.[i] },
 };
 // Slider ranges for the plain number fields (widened automatically if a preset goes beyond them)
-const FLOAT_RANGES = { lipStickIntensity: [0, 1], tattooOpacity: [0, 2], eyeEmissiveStrength: [0, 20], tattooEmissive: [0, 7] };
+const FLOAT_RANGES = { lipStickIntensity: [0, 1], eyeEmissiveStrength: [0, 20], tattooEmissive: [0, 7] };
 
 // One row in the same layout as a morph slider: [spacer] [label] [slider] [number] [spacer]
 function sliderRow({ label, title, value, min, max, step, int, onChange, hint }) {
@@ -1278,11 +1293,57 @@ function tattooSection() {
   return box;
 }
 
+// Fields the game doesn't use aren't listed (they stay in the file): tattooOpacity, and the colour index per eye of
+// presets in the older format. Those lack some newer fields, which always are listed and get into the file once changed.
+const UNUSED_FIELDS = ['eyeColorLeftIndex', 'eyeColorRightIndex', 'tattooOpacity'];
+const OWN_SECTION = ['tattooData', 'hairTransform'];
+const NEWER_FIELDS = { eyeColorIndex: 0, eyeEmissiveStrength: 0, eyeEmissiveColor: { r: 1, g: 1, b: 1, a: 1 } };
+function lookFields(doc) {
+  const fields = Object.entries(doc).filter(([k]) => ![...UNUSED_FIELDS, ...MORPH_SETS, ...OWN_SECTION].includes(k));
+  const missing = Object.entries(structuredClone(NEWER_FIELDS)).filter(([k]) => !(k in doc));
+  const eye = missing.filter(([k]) => k === 'eyeColorIndex');
+  fields.splice(fields.findIndex(([k]) => k === 'hairTypeIndex') + 1, 0, ...eye);   // where the newer presets have it
+  return [...fields, ...missing.filter(f => !eye.includes(f))];
+}
+function setLookField(doc, k, v) {
+  doc[k] = v;
+  // a glow needs both its strength and its colour
+  if (k.startsWith('eyeEmissive')) for (const g of ['eyeEmissiveStrength', 'eyeEmissiveColor']) doc[g] ??= structuredClone(NEWER_FIELDS[g]);
+}
+
+// Hair position and size: the values the game's menu has (it keeps rotation at 0 and the Z scale at 1; both are previewed
+// if a preset has them). The game has number boxes without limits, so these ranges are only a practical choice.
+let openHair = false;
+function hairSection() {
+  const box = document.createElement('div'); box.className = 'tattoos';
+  const det = document.createElement('details'); det.open = openHair;
+  det.ontoggle = () => { openHair = det.open; };
+  const sum = document.createElement('summary'), title = document.createElement('b'), reset = document.createElement('button');
+  title.textContent = 'Hair position and size';
+  reset.className = 'x'; reset.textContent = '↺'; reset.title = 'Back to the default position and size';
+  const commit = () => { setDirty(); syncRaw(); applyLook(); };
+  const neutral = () => ({ rotation: { x: 0, y: 0, z: 0, w: 1 }, translation: { x: 0, y: 0, z: 0 }, scale3D: { x: 1, y: 1, z: 1 } });
+  reset.onclick = (e) => { e.preventDefault(); S.doc.hairTransform = neutral(); commit(); renderLook(); };
+  sum.append(title, reset); det.append(sum);
+  if (CAT?.hair && !CAT.hair.some(h => h.place)) {
+    const note = document.createElement('div'); note.className = 'hint';
+    note.textContent = 'Not shown in the preview: run the exporter again to update the models folder.'; det.append(note);
+  }
+  const row = (label, part, axis, min, max, step, hint) => det.append(sliderRow({ label, title: `hairTransform.${part}.${axis}`,
+    value: S.doc.hairTransform?.[part]?.[axis] ?? neutral()[part][axis], min, max, step, hint: () => hint, onChange: (v) => {
+      const t = S.doc.hairTransform, n = neutral();
+      S.doc.hairTransform = { ...n, ...t, [part]: { ...n[part], ...t?.[part], [axis]: v } }; commit();
+    } }));
+  for (const [a, way] of [['x', 'sideways'], ['y', 'forward'], ['z', 'up']]) row(`Position ${a.toUpperCase()}`, 'translation', a, -10, 10, '0.05', `${way}, cm`);
+  for (const [a, way] of [['x', 'width'], ['y', 'depth']]) row(`Scale ${a.toUpperCase()}`, 'scale3D', a, 0.5, 1.5, '0.005', way);
+  box.append(det);
+  return box;
+}
+
 function renderLook() {
   const box = $('lookList'); box.innerHTML = '';
   const commit = () => { setDirty(); syncRaw(); applyLook(); };
-  for (const [k, v] of Object.entries(S.doc)) {
-    if (MORPH_SETS.includes(k) || k === 'tattooData') continue;
+  for (const [k, v] of lookFields(S.doc)) {
     const label = prettyKey(k).replace(/ Index$/, '');
     if (typeof v === 'number') {
       const table = INDEX_TABLES[k];
@@ -1290,12 +1351,11 @@ function renderLook() {
         const max = Math.max((table?.count() ?? 10) - 1, 0);
         box.appendChild(sliderRow({ label, title: k, value: v, min: 0, max, step: '1', int: true,
           hint: (i) => table ? (table.name(i) ?? (i > max ? 'out of range' : '')) : '',
-          onChange: (x) => { S.doc[k] = x; commit(); } }));
+          onChange: (x) => { setLookField(S.doc, k, x); commit(); } }));
       } else {
         const [min, max] = FLOAT_RANGES[k] || [0, Math.max(1, Math.ceil(v * 2))];
         box.appendChild(sliderRow({ label, title: k, value: v, min, max, step: '0.01',
-          hint: () => k === 'tattooOpacity' ? 'not used by the game' : '',
-          onChange: (x) => { S.doc[k] = x; commit(); } }));
+          onChange: (x) => { setLookField(S.doc, k, x); commit(); } }));
       }
       continue;
     }
@@ -1309,9 +1369,9 @@ function renderLook() {
       a.value = v.a ?? 1; a.title = 'Alpha';
       c.oninput = () => {
         ['r', 'g', 'b'].forEach((ch, i) => v[ch] = srgb2lin(parseInt(c.value.substr(1 + i * 2, 2), 16) / 255));
-        commit();
+        setLookField(S.doc, k, v); commit();
       };
-      a.oninput = () => { const n = parseFloat(a.value); if (Number.isFinite(n)) { v.a = n; commit(); } };
+      a.oninput = () => { const n = parseFloat(a.value); if (Number.isFinite(n)) { v.a = n; setLookField(S.doc, k, v); commit(); } };
       row.append(document.createElement('span'), name, c, a, document.createElement('span'));
     } else if (typeof v === 'boolean') {
       const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = v;
@@ -1325,7 +1385,7 @@ function renderLook() {
     }
     box.appendChild(row);
   }
-  box.appendChild(tattooSection());
+  box.append(hairSection(), tattooSection());
 }
 
 // ---------- raw ----------
@@ -1857,6 +1917,13 @@ addEventListener('keydown', (e) => {
   else if (k === 'o') { e.preventDefault(); openFile(); }
 });
 addEventListener('beforeunload', (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+// Closing the window doesn't fire beforeunload. Tauri closes it after this handler, unless it was prevented.
+let askingToClose = false;
+window.__TAURI__.window.getCurrentWindow().onCloseRequested(async (e) => {
+  if (askingToClose) return e.preventDefault();      // the question is already open
+  askingToClose = true;
+  try { if (!(await confirmDiscard())) e.preventDefault(); } finally { askingToClose = false; }
+});
 
 resize(); renderDocName(); renderAll(); frame();
 
