@@ -728,7 +728,7 @@ function togglePause() {
 async function readModelFile(rel) { return (await readUrl(join(FOLDERS.models, rel))).blob(); }
 async function openModels() {
   try { CAT = JSON.parse(await (await readModelFile('catalog.json')).text()); }
-  catch { CAT = null; toast('No catalog.json in the models folder. Run tools/wi-export “all” first.', 6000); return false; }
+  catch { CAT = null; toast('No catalog.json in the models folder. Run the exporter first (see the README).', 6000); return false; }
   try {
     texCache.clear(); hairCache.clear(); tattooTex.clear(); tattooSig = null;
     SKIN = await loadSkin();

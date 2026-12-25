@@ -11,6 +11,9 @@
   <ItemGroup>
     <PackageReference Include="CUE4Parse" Version="1.2.2.202610" />
     <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202610" />
+    <!-- Used by CUE4Parse: newer patch version with a security fix. ImageSharp stays at CUE4Parse's 3.1.x despite the
+         build warnings: 3.2 needs a license key. We only use it on images made from the game's own textures. -->
+    <PackageReference Include="Microsoft.Bcl.Memory" Version="9.0.14" />
   </ItemGroup>
 
   <!-- ACL decompression for the animation clips (build-natives.sh) -->
