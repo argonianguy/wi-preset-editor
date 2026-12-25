@@ -1,0 +1,101 @@
+# WI Preset Editor
+
+Desktop editor for **Wicked Island** character presets, plus the exporter that gets the 3D model out of the user's own
+copy of the game. The game is Steam app 1943730, Unreal Engine 5.8.4, run through Proton on Linux. Setup and usage are
+in `README.md`; this file is for working on the code.
+
+## Rules
+
+- **Never commit or share game assets**: `models/`, `*.usmap`, textures, the LUT. The app binary contains none either.
+- This repository is public: no personal paths, names or machine-specific settings.
+- The editor is a desktop app: no browser version, no local server, no CDN.
+- Saving goes straight into the game's own folder. Don't overwrite existing presets in tests.
+
+## Layout
+
+- `app/`: the editor (Tauri 2)
+  - `ui/index.html`: the whole page. three.js r160 is bundled in `ui/vendor/`.
+  - `src/main.rs`: native side (config, dialogs, file access, the `wifs` protocol)
+  - `install.sh`: builds and installs `~/.local/bin/wi-preset-editor` with an icon and menu entry; `--no-build` only reinstalls
+- `tools/wi-export/`: the exporter (.NET 10, CUE4Parse from NuGet). `build-natives.sh` builds the ACL library that reads compressed animation clips.
+- `tools/AutoDumpUSMAP/`: UE4SS mod that writes the mappings
+- `tools/build-data.py`: refreshes the morph-name catalog and the "New" template embedded in `index.html` from preset JSONs; rebuild the app afterwards
+- `tools/.cache/` (ignored): `WickedIsland.usmap`, Oodle, `CUE4Parse-Natives.so`
+- `models/` (ignored): export output. `all` deletes and rewrites `tex/` and `hair/`.
+
+## Commands
+
+```bash
+app/install.sh                                # ~40 s
+tools/wi-export/build-natives.sh
+cd tools/wi-export && dotnet build
+dotnet bin/Debug/net10.0/wi-export.dll all    # body, textures, 41 hairstyles, animation, catalog.json (~10 s)
+```
+
+If `dotnet` isn't on PATH, try `~/.dotnet/dotnet`. The build scripts use a distrobox named `wi-build` if there is one,
+otherwise the host.
+
+Other exporter commands:
+
+- `body [--all-morphs] [--list]`, `pose`: export only that part
+- `dump <asset>`: exports as JSON. Also reads levels (`.umap`); `WI_SCRIPT=1` adds blueprint bytecode.
+- `meshinfo <mesh>`, `animinfo <asset>`, `refs <text> [folder]`, `namescan <text> [folder]`, `names <asset>`, `ls <folder>`, `tex <texture> [out dir]`: inspection
+- `--game <folder>`: when the game isn't found through Steam's library list (`Game.cs`)
+
+Not tested: Windows, and a build without `wi-build`.
+
+## Editor
+
+- **File access:** `main.rs` checks every access against the two configured folders and files picked in a dialog. It writes only `.json`, atomically (tmp + rename). `wifs://localhost/<percent-encoded path>` serves model files and presets.
+- **Config:** `~/.config/wi-preset-editor/config.json` (models folder, presets folder). The presets dialog suggests the game's `Saved` folder.
+- **Presets:** the open file is tracked by full path (`S.path`). The list is polled every 1.5 s; an open preset that changes on disk reloads unless it has unsaved edits.
+- **Morphs:** only `longTermMorphs` (the saved design) is edited and previewed. `currentMorphs` is a live snapshot: kept as it is, visible only in Raw JSON.
+- **WebKitGTK:** native selects ignore page colours, so `select` uses `appearance: none`. Confirmations use the dialog plugin's `ask`, not `confirm()`.
+- **Blending:** sparse morph targets are blended on the CPU (`takeSparseMorphs`, `blendGroup`). GLTFLoader would expand them into about 300 MB of dense arrays.
+- **Skinning:** on the GPU by shader injection (`injectSkinning`, `setupSkinning`), chained with the materials' own `onBeforeCompile`; the shadow pass uses the same injection. The GLB itself is unskinned. Hair follows the `head` bone (`applyHairPose`).
+
+### Pose and animation
+
+Buttons Animated (default), Still (frame 0) and A-pose (bind pose). It reproduces the character-creation screen
+(`BP_MenuCharacter` → `ABP_MenuChar`): random idles with 0.2 s blends, then additive blinks, then additive breathing.
+Eye look-at and physics are left out.
+
+- `Pose.cs` writes `<body>_skin.bin` and `catalog.skin`; `Anim.cs` writes `<body>_anim.bin` and `skin.anim`, with clips and chances read from the blueprint. It checks frame 0 against the static pose.
+- CUE4Parse returns additive clips already applied to the reference pose; `Anim.cs` takes the deltas back out. The editor applies them in mesh space, breathing included (its type is LocalSpaceBase, but the blueprint uses the mesh-space node).
+- Without `CUE4Parse-Natives.so` the export skips the animation.
+- Curve morphs (blinks, `Ribcage Size`) are added on top of the preset's values. Whether the game overrides instead isn't checked.
+
+### Light
+
+Buttons Game light (default) and Studio. Game light uses the values of `/Game/Levels/MainMenu2`: `BP_3PointLight`, sky
+light, and the post-process film curve, grading and LUT (`wiFilm`, `catalog.menuLut`). Sources are in the code comments.
+
+- `GAME_EXPOSURE` is a guess, not yet calibrated: the game uses auto exposure.
+- Left out: sun, bloom, depth of field, subsurface scattering.
+- Hair has its own depth material so that shadows respect the cut-out.
+
+## Game facts
+
+- **Presets:** in `compatdata/1943730/pfx/drive_c/users/steamuser/AppData/Local/WickedIsland/Saved` (Windows: `%LOCALAPPDATA%\WickedIsland\Saved`), next to the save games. At startup the game copies every `*.json` from its install folder's `WickedIsland/` there if missing.
+- **Assets:** IoStore, Oodle-compressed, not encrypted, unversioned properties: reading them needs a matching `.usmap`. An outdated one can fail quietly (blueprints still dump, but the body mesh comes out empty). Re-dump after game updates and check `GAME_UE5_8` in `Game.cs`.
+- **Body mesh:** `/Game/_Game/Models/Character/BaseFemale/UE5/SM_BaseFemale_UE5_Optimized`, 347 morphs (names from Daz Genesis 8), 152 of them exported.
+- **Preset index tables:** in the CDO of `/Game/Blueprints/Components/CustomizationComponent`:
+  - `HairStyles[41]` ← `hairTypeIndex`
+  - `Face/Torso/Arm/Leg Textures` and `Normals[6]` ← `skinTextureIndex`
+  - `EyeColor[10]` ← `eyeColorIndex`, or `eyeColorLeftIndex` / `eyeColorRightIndex`
+  - `MakeupMasks[32]` ← `makeupMaskIndex` (0 = none). Colour: `makeupCOlor` (the game's spelling), alpha = strength.
+  - `PubicHairMasks[14]` ← `pubicHairIndex` (0 = none), in torso UV space
+- **Morph labels:** `Morph Names` (`catalog.morphLabels`) maps morphs to slider labels. Presets sometimes use the label as the key, so both are resolved. Apply in preset order; a later key overwrites an earlier one. A few keys in the game's presets resolve to nothing in the game either.
+- **Eyes:** the Daz eye texture's bottom tiles hold the irises: centre (0.25, 0.745) is the character's right eye, (0.75, 0.745) the left; the visible band is r 0.072–0.2. The editor maps it onto the iris texture's pupil-to-rim band (`catalog.eyeIris`).
+- **Hair colour:** `Root` texture is 0 at the scalp, 1 at the tip: `diffuse * mix(root, tip, Root ^ TipPower)`.
+- **Skin tint:** the preset's `skinTint` is the material's `Base Color`; the default leaves the textures unchanged.
+- **Lipstick:** `lipStickColor` and `lipStickIntensity` apply over the face material's fixed lips mask.
+
+## Gotchas
+
+- Unreal → glTF: position `(x, z, y) / 100` **without** a winding flip; quaternion `(−x, −z, −y, w)`.
+- Exported textures keep their game folder path: different packs reuse file names for different images.
+- Hair meshes contain cloth-physics proxy sections flagged `bDisabled`; the exporter skips them. Don't go by material name: some proxies use the normal hair material.
+- Hair is attached rigidly to the `head` socket: `vertex * HairPosition * bodyHeadCS`. Styles without a location in `HairPosition` use the component's default `(-166, 3, 0)`.
+- Some hair textures carry their cut-out in the diffuse alpha (`diffuseAlpha`); these are exported as PNG.
+- Unreal normal maps are DirectX-style: `normalScale (1, -1)`. Textures use `flipY = false`.

@@ -1,0 +1,150 @@
+# WI Preset Editor
+
+An unofficial desktop editor for **Wicked Island** character presets. Move the sliders, see the character change in
+3D, and save straight into the game's preset folder.
+
+- Body and face sliders, with the names the game uses
+- Hairstyle, hair, skin and eye colours, makeup and lipstick
+- The pose and idle animation of the game's character-creation screen (with pause), or a plain A-pose
+- A raw JSON view for everything else
+
+The 3D model isn't included: it belongs to the game's developer. You export it once from your own copy of the game
+with the exporter in this repository, and the files stay on your computer.
+
+> This is a fan project. It isn't made or endorsed by the developer of Wicked Island.
+
+## What you need
+
+- Wicked Island, installed through Steam
+- Linux. This is where the editor is developed and tested, with the game running through Proton. Windows is untested:
+  the editor's code should be portable, but there are no build instructions for it yet.
+- About 200 MB of disk space for the exported model
+- To build it: git, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0),
+  [Rust](https://rustup.rs), a C++ compiler and the WebKitGTK 4.1 development files
+
+On Fedora:
+
+```bash
+sudo dnf install git gcc-c++ cargo webkit2gtk4.1-devel openssl-devel librsvg2-devel
+```
+
+On other distributions, see [Tauri's list of packages](https://v2.tauri.app/start/prerequisites/#linux).
+
+On an immutable system such as Bazzite or Silverblue, install those packages in a distrobox named `wi-build`. The
+build scripts use it automatically. The .NET SDK goes on the host.
+
+## Setup
+
+Run the commands from the folder you cloned this repository into.
+
+### 1. Get the game's mappings
+
+The exporter needs a `.usmap` file, which describes the game's data format. You create it by running the game once
+with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS).
+
+1. Back up your saves and presets (see [Where presets are stored](#where-presets-are-stored)).
+2. Download UE4SS. The game uses Unreal Engine 5.8, so you need a version that supports it. The
+   [experimental build](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/experimental-latest) `v4.0.0-82` works.
+3. Unpack it into `WickedIsland/Binaries/Win64` in the game's folder, so that `dwmapi.dll` and the `ue4ss` folder are
+   next to the game's `.exe`.
+4. Copy the folder `tools/AutoDumpUSMAP` from this repository into `ue4ss/Mods`, and add this line to
+   `ue4ss/Mods/mods.txt`:
+
+   ```
+   AutoDumpUSMAP : 1
+   ```
+
+5. On Linux, set the game's launch options in Steam to:
+
+   ```
+   WINEDLLOVERRIDES="dwmapi=n,b" %command%
+   ```
+
+6. Start the game, wait about 30 seconds in the main menu, and quit. There is now a `.usmap` file in the `ue4ss`
+   folder.
+7. Copy it to `tools/.cache/WickedIsland.usmap` in this repository. The name has to match.
+8. Remove `dwmapi.dll` and the `ue4ss` folder from the game again, and clear the launch options.
+
+### 2. Export the model
+
+```bash
+tools/wi-export/build-natives.sh
+cd tools/wi-export
+dotnet run -- all
+```
+
+The first command builds a small library that reads the blinking and breathing animations. Without it the character
+still loads, but stands still.
+
+The exporter finds the game through Steam. If it can't, add `--game "/path/to/steamapps/common/Wicked Island"`. On
+the first run it also downloads the Oodle library, which it needs to unpack the game's files.
+
+The result is in `models`.
+
+### 3. Install the editor
+
+```bash
+app/install.sh
+```
+
+This installs the editor for your user only, as `~/.local/bin/wi-preset-editor`, and adds **WI Preset Editor** to the
+app menu.
+
+### 4. First start
+
+The editor asks for two folders:
+
+- **Models folder:** `models` from step 2
+- **Presets folder:** the game's own folder, which the editor suggests if it finds it
+
+You can change both later with **Folders…**.
+
+## Using it
+
+- Pick a preset on the left, or start with **New**.
+- **Save** (Ctrl+S) overwrites the open preset. **Save as…** (Ctrl+Shift+S) makes a new one.
+- **Open…** (Ctrl+O) opens a preset from any other folder.
+- Drag in the 3D view to turn the character, and scroll to zoom. **Reset view** brings it back.
+
+**Game light** approximates the light and colour grading of the game's character-creation screen; **Studio** is an even, bright light for judging shapes. Colours still differ somewhat from the game, and its jiggle physics aren't reproduced.
+
+### Where presets are stored
+
+- Linux: `steamapps/compatdata/1943730/pfx/drive_c/users/steamuser/AppData/Local/WickedIsland/Saved`, in the Steam
+  library that holds the game
+- Windows: `%LOCALAPPDATA%\WickedIsland\Saved`
+
+Your saves are in the same folder. If Steam Cloud is on, it syncs the presets too. The game puts back its own `WI_…`
+presets at startup if you delete them.
+
+## After a game update
+
+The model you exported keeps working. To pick up new content, repeat steps 1 and 2. If the game has moved to a newer
+Unreal Engine version, the exporter may need an update first (`GAME_UE5_8` in `tools/wi-export/Game.cs`).
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `missing …/WickedIsland.usmap` | Do step 1, and check the file's name and place. |
+| `Wicked Island wasn't found in any Steam library` | Pass the folder with `--game`. |
+| The export fails after a game update | The mappings are out of date: repeat step 1. |
+| There's no **Animated** button | The animation wasn't exported. Run `build-natives.sh`, then export again. |
+| `The models folder needs a catalog.json` | Choose the `models` folder itself, after a finished export. |
+
+## Please don't share the exported files
+
+The `models` folder and the `.usmap` file come from the game. Keep them out of issues, pull requests
+and releases. The repository's `.gitignore` already excludes them. Preset `.json` files contain only slider values and
+colours.
+
+## Built with
+
+- [Tauri](https://tauri.app) (MIT or Apache-2.0)
+- [three.js](https://threejs.org) (MIT, included in `app/ui/vendor`)
+- [CUE4Parse](https://github.com/FabianFG/CUE4Parse) (Apache-2.0)
+- [ACL](https://github.com/nfrechette/acl) (MIT)
+
+## License
+
+[MIT](LICENSE). This covers the code in this repository, not anything exported from the game.

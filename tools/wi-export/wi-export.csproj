@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>wi_export</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CUE4Parse" Version="1.2.2.202610" />
+    <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202610" />
+  </ItemGroup>
+
+  <!-- ACL decompression for the animation clips (build-natives.sh) -->
+  <ItemGroup Condition="Exists('../.cache/CUE4Parse-Natives.so')">
+    <None Include="../.cache/CUE4Parse-Natives.so" Link="CUE4Parse-Natives.so" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

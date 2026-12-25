@@ -1,0 +1,14 @@
+# exported from the game: never commit
+/models/
+*.usmap
+
+# exporter: downloaded and built libraries, CUE4Parse source
+/tools/.cache/
+/tools/CUE4Parse-src/
+
+# build output
+/app/target/
+/app/gen/
+/tools/wi-export/bin/
+/tools/wi-export/obj/
+__pycache__/

@@ -1,0 +1,1660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wicked Island Preset Editor</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #15161a; --panel: #1d1f25; --panel2: #24262e; --line: #33363f;
+    --text: #e6e6ea; --dim: #9a9cab; --accent: #d9a35b; --ok: #6cc28b; --warn: #e0845e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #1a1408; border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=number], input[type=text], input[type=search], select, textarea {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; }
+  /* WebKitGTK draws native selects in the GTK theme (light): draw our own box and arrow */
+  select { appearance: none; -webkit-appearance: none; padding-right: 22px; cursor: pointer;
+    background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%239a9cab'/%3E%3C/svg%3E") no-repeat right 7px center; }
+  select:hover { border-color: var(--accent); }
+  option { background: var(--panel); color: var(--text); }
+
+  .app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+  header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 12px;
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 14px; margin: 0 12px 0 0; color: var(--accent); }
+  header .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  #docName { margin-left: auto; color: var(--dim); }
+  #docName b { color: var(--text); }
+  #docName .dirty { color: var(--warn); }
+
+  main { display: grid; grid-template-columns: 210px 1fr 400px; min-height: 0; }
+  aside, section { min-height: 0; }
+  #files { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; padding: 8px; }
+  #files h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 6px 4px; }
+  #fileList button { display: block; width: 100%; text-align: left; margin: 2px 0; background: transparent; border-color: transparent; }
+  #fileList button.active { background: var(--panel2); border-color: var(--accent); }
+  #files .hint { color: var(--dim); font-size: 12px; padding: 4px; }
+
+  #view { position: relative; overflow: hidden; }
+  .seg { display: inline-flex; }
+  .seg button { border-radius: 0; margin-left: -1px; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .seg button:last-child { border-radius: 0 6px 6px 0; }
+  .seg button:hover { position: relative; z-index: 1; }
+  .seg button.active { position: relative; z-index: 2; border-color: var(--accent); color: var(--accent); }
+  .seg[hidden], .status[hidden] { display: none; }
+  #view canvas { display: block; width: 100%; height: 100%; }
+  .overlay { position: absolute; left: 10px; top: 10px; right: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .overlay .status { background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 6px; color: var(--dim); }
+
+  #panel { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; border: 0; border-radius: 0; background: transparent; padding: 9px; border-bottom: 2px solid transparent; }
+  .tabs button.active { border-bottom-color: var(--accent); color: var(--accent); }
+  .tabbody { overflow: auto; padding: 8px 10px 40px; flex: 1; min-height: 0; }
+  .toolbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  .toolbar label { color: var(--dim); display: flex; gap: 4px; align-items: center; }
+  .toolbar input[type=search], .toolbar input[type=text] { flex: 1; min-width: 120px; }
+
+  details { border-top: 1px solid var(--line); }
+  summary { cursor: pointer; padding: 6px 2px; font-weight: 600; }
+  summary .count { color: var(--dim); font-weight: 400; }
+  .row { display: grid; grid-template-columns: 8px 1fr 110px 62px 20px; gap: 6px; align-items: center; padding: 2px 0; }
+  .row.absent .name { color: var(--dim); }
+  .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+  .row input[type=range] { width: 100%; accent-color: var(--accent); }
+  .row input[type=number] { width: 62px; padding: 2px 4px; }
+  .row .x { padding: 0; width: 20px; height: 20px; line-height: 1; background: transparent; border-color: transparent; color: var(--dim); }
+  .row .x:hover:not(:disabled) { color: var(--warn); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+  .dot.ok { background: var(--ok); } .dot.miss { background: var(--warn); }
+
+  .row .hint { color: var(--dim); }
+  .row input[type=color] { width: 100%; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; }
+  .row input[type=checkbox] { justify-self: start; accent-color: var(--accent); }
+  .row.wide code { grid-column: 3 / 6; color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note { color: var(--dim); font-size: 12px; margin: 6px 0 10px; }
+  textarea#raw { width: 100%; height: calc(100% - 50px); min-height: 300px; font: 12px/1.4 ui-monospace, monospace; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel2);
+    border: 1px solid var(--accent); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/": "./vendor/addons/"
+} }
+</script>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Wicked Island · Preset Editor</h1>
+    <button id="btnProject" title="Choose the models folder (exported game assets) and the presets folder">Folders…</button>
+    <button id="btnNew">New</button>
+    <button id="btnOpen" title="Open a preset from any folder (Ctrl+O)">Open…</button>
+    <span class="sep"></span>
+    <button id="btnSave" class="primary" title="Ctrl+S">Save</button>
+    <button id="btnSaveAs" title="Save under another name or in another folder (Ctrl+Shift+S)">Save as…</button>
+    <span class="sep"></span>
+    <button id="btnShowDir" title="Show the presets folder in the file manager">Show folder</button>
+    <span class="sep"></span>
+    <span id="docName"></span>
+  </header>
+  <main>
+    <aside id="files">
+      <h2>Presets</h2>
+      <div id="fileList"><div class="hint">Choose the folders (<b>Folders…</b>) to list the presets here.</div></div>
+    </aside>
+    <section id="view">
+      <div class="overlay">
+        <span id="poseBtns" class="seg" role="group" aria-label="Pose" hidden></span>
+        <button id="btnPause" hidden></button>
+        <span id="lightBtns" class="seg" role="group" aria-label="Light">
+          <button data-light="game" title="The light and colours of the game's character-creation screen">Game light</button>
+          <button data-light="studio" title="Even, bright light: easier to judge shapes">Studio</button>
+        </span>
+        <button id="btnFrame">Reset view</button>
+        <span class="status" id="modelStatus">No model loaded yet. Choose the folders (Folders…).</span>
+      </div>
+    </section>
+    <aside id="panel">
+      <div class="tabs">
+        <button data-tab="morphs" class="active">Morphs</button>
+        <button data-tab="look">Appearance</button>
+        <button data-tab="raw">Raw JSON</button>
+      </div>
+      <div class="tabbody" id="tab-morphs">
+        <div class="toolbar">
+          <input type="search" id="morphFilter" placeholder="Filter morphs…">
+        </div>
+        <div class="toolbar">
+          <label><input type="checkbox" id="showAll" checked> show all known</label>
+          <label><input type="checkbox" id="onlyNonZero"> non-zero only</label>
+          <button id="btnZero" title="Set every morph in the preset to 0">Zero all</button>
+        </div>
+        <div id="morphList"></div>
+      </div>
+      <div class="tabbody" id="tab-look" hidden>
+        <p class="note">Colors are stored as linear RGB (Unreal FLinearColor); the picker shows them in sRGB. Index values pick game assets by number.</p>
+        <div id="lookList"></div>
+      </div>
+      <div class="tabbody" id="tab-raw" hidden>
+        <div class="toolbar"><button id="btnApplyRaw">Apply raw JSON</button><span class="note" id="rawMsg"></span></div>
+        <textarea id="raw" spellcheck="false"></textarea>
+      </div>
+    </aside>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// ---------- data embedded from the game's bundled presets (see build-data.py) ----------
+const KNOWN_MORPHS = /*KNOWN*/["adductors Left", "adductors Right", "all Muscle Volumes", "angharad 8 Head", "aniyah Body", "aniyah Head", "anya Head", "areolae Diameter", "areolae Perk", "audrey Head", "ava Head", "blaze Head", "body athletic", "body calves size", "body fat", "body glutes size", "body hip size", "body iliac line", "body muscular", "body sacral dimples", "body Size", "body slim", "body thighs size", "body thighs tone", "body Tone", "body voluptuous", "body waist Width", "bodybuilder Size", "breast areolae diameter", "breast areolae perk", "breast nipples diameter", "breasts Cleavage", "breasts Diameter", "breasts Implants", "breasts Natural", "breasts Size", "breasts Small", "bridget 8 Head", "brows Arch", "brows Height", "brows Inner Height", "brows Middle Height", "brows Outer Height", "buff02A", "buff05A", "caitlyn Head", "calves Size", "captivating Head 01 Amber", "captivating Head 02 Cecilia", "captivating Head 03 Lida", "captivating Head 04 Sybil", "captivating Head 05 Kensington", "carina Head", "cartoon Jaw Shape 01", "cartoon Jaw Shape 02", "cartoon Mouth Shape 01", "cartoon Mouth Shape 02", "cartoon Nose Shape 01", "cartoon Nose Shape 02", "cB Ekua Head", "cB Theodora Body", "cB Theodora Head", "cC Aife Head", "charlotte 8 Head", "cheeks Define", "chin Cleft", "chin Depth", "chin Pointed", "cleopatra 8_1 Head HD", "daisy 8 Head", "dD Lateshya Body", "dD Lateshya Head", "dD Summer Head", "dezzi Body", "dezzi Head", "ears Elf Long", "elaheh Head", "emiyo Head", "eva 8 Head", "eyes Arched", "eyes Asian A", "eyes Height A", "eyes Scale", "face brows arch", "face brows height", "face cheeks define", "face chin cleft", "face chin depth", "face chin pointed", "face eyes arched", "face eyes asian", "face eyes height", "face eyes size", "face Height", "face jaw corner angle", "face jaw height", "face Length", "face lips thin", "face Lower Narrow", "face Lower Widen", "face mouth small", "face nose curve", "face nose size", "fHM Ktarya Head", "fitness Details", "fitness Size", "freja 8 Head", "glutes Lower Depth", "glutes Size", "glutes Upper Depth", "glutes Width", "gluteus Maximus Left", "gluteus Maximus Right", "head preset 1", "head preset 2", "head preset 3", "hip Bone Crest", "hip Bone Size", "hip Size", "iliac Line", "jA Daenestra Body", "jA Daenestra Head", "jA Kimm Body", "jA Kimm Head", "jaw Corner Angle", "jaw Forward", "jaw Height (Alt)", "jaw Recess", "juniper Head", "kala 8 Head", "kherington Head", "lips Thin (Alt)", "mika 8 Head", "monica Body", "monica Head", "mouth Close", "mouth Scale", "mouth Small", "mSO Echo Head", "mSO Pandora Body", "mSO Pandora Head", "mSO Sharon Head 8_1", "nicolette Body", "nicolette Head", "nipples", "nipples Diameter", "none", "nose Angle Up", "nose Curve In", "nose Curve Out", "nose Scale", "nose Style Asian A", "nose Style Germanic", "nose Style Greek", "nose Style Indian A", "nose Style Nordic", "nose Style Nubian", "nose Style Perky", "nose Style Roman", "nose Wing Width", "noska 8_1 Head", "nylyssa Body", "nylyssa Head Elf", "pHM Ktarya Orc Teeth 3", "rana Head", "sacral Dimples", "sF Ear Ancient Vampire", "sF Ear Aquatic", "sF Ear Droopy Elf", "sF Ear Elf Extra Long", "sF Ear Goblin", "sF Ear Orc", "sF Ear Troll", "sF Slit Pupil 01", "sF Slit Pupil 02", "shu Head", "slim HD", "sN Ellie Body Morph", "sN Lae'Zel Head Morph", "sN Lucia Head Morph", "sN Reina Head Morph", "sylvian Body", "sylvian Head", "thighs Size", "thighs Tone", "tika 8 Head", "voluptuous", "waist Width", "xeya - Xelphy Body", "xeya - Xelphy Head", "zoe Head"]/*END*/;
+const TEMPLATE = /*TEMPLATE*/{"hairTypeIndex": 2, "eyeColorIndex": 0, "skinTextureIndex": 0, "makeupMaskIndex": 17, "hairRootColor": {"r": 1, "g": 0.5457249879837036, "b": 0.18782100081443787, "a": 1}, "hairTipColor": {"r": 1, "g": 0.6538659334182739, "b": 0.38333404064178467, "a": 1}, "skinTint": {"r": 0.46207699179649353, "g": 0.3419150114059448, "b": 0.32314300537109375, "a": 1}, "makeupCOlor": {"r": 0, "g": 0, "b": 0, "a": 1}, "lipStickIntensity": 0.3429741859436035, "lipStickColor": {"r": 0.4178850054740906, "g": 0.15981759130954742, "b": 0.22691947221755981, "a": 1}, "tattooColor": {"r": 0, "g": 0, "b": 0, "a": 1}, "tattooOpacity": 0.3429741859436035, "pubicHairColor": {"r": 0, "g": 0, "b": 0, "a": 1}, "pubicHairIndex": 0, "currentMorphs": {}, "longTermMorphs": {}, "selectedTattoosState": {}, "eyeEmissiveStrength": 0, "eyeEmissiveColor": {"r": 0, "g": 0, "b": 0, "a": 0}, "tattooData": [], "tattooEmissive": 0, "hairTransform": {"rotation": {"x": 0, "y": 0, "z": 0, "w": 1}, "translation": {"x": 0, "y": 0, "z": 0}, "scale3D": {"x": 1, "y": 1, "z": 1}}}/*END*/;
+const MORPH_SETS = ['currentMorphs', 'longTermMorphs'];
+// The editor edits and previews longTermMorphs: the saved design the game loads. currentMorphs looks like a snapshot
+// of the live morphs at save time (often empty or a copy in the game's own presets); it's kept as it is in the file.
+const MORPH_SET = 'longTermMorphs';
+const SLIDER_MIN = -1, SLIDER_MAX = 1.5;
+
+// ---------- state ----------
+const S = {
+  doc: structuredClone(TEMPLATE),
+  name: 'new_preset.json',
+  path: null,           // full path of the open preset file (null: not saved yet)
+  fileMtime: null,      // mtime of the open preset on disk (to notice outside changes; presets folder only)
+  dirty: false,
+};
+const $ = (id) => document.getElementById(id);
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const round = (v) => Math.round(v * 1000) / 1000;
+
+function toast(msg, ms = 2600) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// ---------- desktop app: files go through the Rust side (app/src/main.rs) ----------
+// Two folders, chosen on first start and remembered by the app: models (exported game assets, read-only) and
+// presets (read/write, only .json files directly inside it). Files are read through wifs://localhost/<path>.
+const invoke = window.__TAURI__.core.invoke;
+const fileUrl = (p) => window.__TAURI__.core.convertFileSrc(p, 'wifs');   // right URL form on Linux and Windows
+const SEP = navigator.userAgent.includes('Windows') ? '\\' : '/';
+const join = (a, b) => a.replace(/[\\/]+$/, '') + SEP + b.split('/').join(SEP);
+let FOLDERS = null;      // { models, presets }
+async function readUrl(path) {
+  const r = await fetch(fileUrl(path));
+  if (!r.ok) throw new Error(await r.text());
+  return r;
+}
+function setDirty(d = true) { S.dirty = d; renderDocName(); }
+function renderDocName() {
+  $('docName').innerHTML = `<b></b>${S.dirty ? ' <span class="dirty">● unsaved</span>' : ''}`;
+  $('docName').querySelector('b').textContent = S.name;
+  document.title = `${S.dirty ? '* ' : ''}${S.name} · WI Preset Editor`;
+}
+async function confirmDiscard() {
+  return !S.dirty || await window.__TAURI__.dialog.ask(`${S.name} has unsaved changes. Discard them?`,
+    { title: 'Unsaved changes', kind: 'warning', okLabel: 'Discard', cancelLabel: 'Keep editing' });
+}
+const baseName = (p) => p.split(/[\\/]/).pop();
+const dirName = (p) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')));
+const inPresets = (n) => FOLDERS ? join(FOLDERS.presets, n) : null;
+
+// ---------- JSON I/O (Unreal-style pretty print: tabs, CRLF) ----------
+function ueStringify(v, ind = '') {
+  const I = ind + '\t', NL = '\r\n';
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  const isEmptyArr = (x) => Array.isArray(x) && x.length === 0;
+  if (Array.isArray(v)) {
+    if (!v.length) return '[]';
+    return '[' + NL + v.map(x => I + ueStringify(x, I)).join(',' + NL) + NL + ind + ']';
+  }
+  const ks = Object.keys(v);
+  if (!ks.length) return '{' + NL + ind + '}';
+  return '{' + NL + ks.map(k => {
+    const x = v[k];
+    const block = x && typeof x === 'object' && !isEmptyArr(x);
+    return I + JSON.stringify(k) + ':' + (block ? NL + I : ' ') + ueStringify(x, I);
+  }).join(',' + NL) + NL + ind + '}';
+}
+function parsePreset(text) {
+  const d = JSON.parse(text.replace(/^﻿/, ''));
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('not a preset object');
+  return d;
+}
+function loadDoc(doc, name, path = null) {
+  S.doc = doc; S.name = name; S.path = path;
+  for (const k of MORPH_SETS) if (!S.doc[k] || typeof S.doc[k] !== 'object') S.doc[k] = {};
+  setDirty(false);
+  renderAll();
+  highlightFile();
+}
+
+// ---------- folders, the preset list (kept up to date) and saving ----------
+async function pickFolders() {
+  const open = window.__TAURI__.dialog.open;
+  const models = await open({ directory: true, title: 'Models folder: exported game assets (catalog.json, body, textures, hair)', defaultPath: FOLDERS?.models });
+  if (!models) return false;
+  // proposed: the game's own preset folder (Saved), if the app can find it
+  const gameDir = await invoke('suggest_presets_dir').catch(() => null);
+  const presets = await open({ directory: true, title: gameDir ? `Presets folder (the game's is ${gameDir})` : 'Presets folder: your preset .json files',
+                              defaultPath: FOLDERS?.presets || gameDir || undefined });
+  if (!presets) return false;
+  try { FOLDERS = await invoke('config_set', { models, presets }); }
+  catch (e) { toast(String(e), 7000); return false; }
+  await refreshFileList(true);
+  await openModels();
+  return true;
+}
+async function listPresets() {
+  const es = await invoke('list_dir', { path: FOLDERS.presets });
+  return es.filter(e => !e.dir && /\.json$/i.test(e.name))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+// Polled: new, removed or changed presets show up by themselves.
+let listSig = null;
+async function refreshFileList(force = false) {
+  if (!FOLDERS) return;
+  let es;
+  try { es = await listPresets(); } catch { return; }
+  const sig = es.map(e => e.name + ':' + e.mtime).join('|');
+  if (!force && sig === listSig) return;
+  listSig = sig;
+  const box = $('fileList'); box.innerHTML = '';
+  if (!es.length) box.innerHTML = '<div class="hint">No .json presets in this folder.</div>';
+  for (const e of es) {
+    const b = document.createElement('button'); b.textContent = e.name.replace(/\.json$/i, ''); b.dataset.name = e.name;
+    b.onclick = async () => { if (await confirmDiscard()) openPath(inPresets(e.name)); };
+    box.appendChild(b);
+  }
+  highlightFile();
+  // the open preset changed on disk and has no unsaved edits here: reload it
+  const cur = S.path && es.find(e => inPresets(e.name) === S.path);
+  if (cur && S.fileMtime != null && cur.mtime !== S.fileMtime && !S.dirty) await openPath(S.path, true);
+}
+// mtime of a file in the presets folder (files elsewhere aren't watched)
+async function presetMtime(path) {
+  if (!FOLDERS || dirName(path) !== FOLDERS.presets.replace(/[\\/]+$/, '')) return null;
+  return (await listPresets()).find(x => x.name === baseName(path))?.mtime ?? null;
+}
+async function openPath(path, changedOnDisk = false) {
+  const n = baseName(path);
+  try {
+    const text = await (await readUrl(path)).text();
+    loadDoc(parsePreset(text), n, path);
+    S.fileMtime = await presetMtime(path);
+    localStorage.setItem('wi.preset', path);
+    if (changedOnDisk) toast(`${n} changed on disk: reloaded`);
+  } catch (e) { toast(`Could not open ${n}: ${e.message || e}`); }
+}
+async function openFile() {
+  if (!(await confirmDiscard())) return;
+  const path = await invoke('pick_open').catch((e) => { toast(String(e)); return null; });
+  if (path) await openPath(path);
+}
+function highlightFile() {
+  for (const b of $('fileList').querySelectorAll('button')) b.classList.toggle('active', !!S.path && inPresets(b.dataset.name) === S.path);
+}
+async function writePreset(path) {
+  await invoke('write_text', { path, contents: ueStringify(S.doc) });
+  S.fileMtime = await presetMtime(path);
+}
+async function save() {
+  if (!S.path) return saveAs();
+  try { await writePreset(S.path); setDirty(false); toast(`Saved ${S.name}`); await refreshFileList(); }
+  catch (e) { toast(`Save failed: ${e.message || e}`); }
+}
+async function saveAs() {
+  if (!FOLDERS) return toast('Choose the folders first (Folders…)');
+  const path = await invoke('pick_save', { name: S.name, dir: S.path ? dirName(S.path) : null })
+    .catch((e) => { toast(String(e)); return null; });
+  if (!path) return;
+  try {
+    await writePreset(path);
+    S.path = path; S.name = baseName(path); setDirty(false); localStorage.setItem('wi.preset', path);
+    await refreshFileList(true); toast(`Saved ${S.name}`);
+  } catch (e) { toast(`Save failed: ${e.message || e}`); }
+}
+async function showFolder() {
+  if (!FOLDERS) return toast('Choose the folders first (Folders…)');
+  await invoke('open_folder', { path: FOLDERS.presets }).catch((e) => toast(`Could not open the folder: ${e}`));
+}
+
+// ---------- models folder (catalog.json + body .glb + textures + hair) ----------
+let CAT = null;
+
+// ---------- pose and animation ----------
+// The body GLB is in its bind pose (the A-pose). catalog.skin (wi-export Pose.cs / Anim.cs) adds per-vertex bone
+// weights (8 per vertex), a static pose and the character-creation screen's animation (ABP_MenuChar without physics):
+//   idle:  random full-body idles (Female_Idle_Base1, AFK6-10, weighted by the blueprint's ChanceToPlay, 0.2 s blends)
+//   blink: random blink clips, a mesh-space additive (rotation offsets + Eye Blink L/R curves)
+//   loop:  Breath, a second mesh-space additive (+ Ribcage Size curve)
+// Morphs are blended on the CPU in bind space (as in the game); the animation's curve morphs add on top of the preset.
+// Skinning runs on the GPU: one 3x4 matrix per bone in a float texture, injected into the body materials' shaders.
+// Hair follows the head bone rigidly.
+const BIND_POSE = 'bind', ANIM_POSE = 'anim';
+let SKIN = null;          // { n, K, J, W, nb, poses, head, anim }
+let POSE = (() => { try { return localStorage.getItem('wi.pose.v2') || ANIM_POSE; } catch { return ANIM_POSE; } })();
+let animPaused = (() => { try { return localStorage.getItem('wi.animPaused') === '1'; } catch { return false; } })();
+let boneMatrices = null;  // Float32Array(nb * 12): the current skinning matrices (row-major 3x4, glTF space)
+const boneUniform = { value: null };
+
+async function loadSkin() {
+  const sk = CAT?.skin;
+  if (!sk?.file) return null;
+  try {
+    const buf = await (await readModelFile(sk.file)).arrayBuffer();
+    const n = sk.vertices, K = sk.influences, nb = sk.bones.length;
+    if (buf.byteLength !== n * K * 6) throw new Error('unexpected size');
+    const poses = {};
+    for (const [k, p] of Object.entries(sk.poses || {})) poses[k] = { label: p.label || k, M: new Float32Array(p.matrices) };
+    let anim = null;
+    if (sk.anim?.file) {
+      try { anim = makeAnim(sk.anim, new Float32Array(await (await readModelFile(sk.anim.file)).arrayBuffer()), nb); }
+      catch (e) { toast('Animation not loaded: ' + (e.message || e)); }
+    }
+    return { n, K, nb, J: new Uint16Array(buf, 0, n * K), W: new Float32Array(buf, n * K * 2, n * K), poses, anim, head: sk.bones.indexOf('head') };
+  } catch (e) { toast('Pose data not loaded: ' + (e.message || e)); return null; }
+}
+
+// --- quaternions as 4 floats in arrays: (x, y, z, w), Hamilton product (a * b = rotate by b, then by a)
+function qmul(o, oi, a, ai, b, bi) {
+  const ax = a[ai], ay = a[ai + 1], az = a[ai + 2], aw = a[ai + 3], bx = b[bi], by = b[bi + 1], bz = b[bi + 2], bw = b[bi + 3];
+  o[oi] = aw * bx + ax * bw + ay * bz - az * by;
+  o[oi + 1] = aw * by - ax * bz + ay * bw + az * bx;
+  o[oi + 2] = aw * bz + ax * by - ay * bx + az * bw;
+  o[oi + 3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+// v' = q v q*, written to o[oi..oi+2]
+function qrot(o, oi, q, qi, x, y, z) {
+  const qx = q[qi], qy = q[qi + 1], qz = q[qi + 2], qw = q[qi + 3];
+  const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+  o[oi] = x + qw * tx + (qy * tz - qz * ty);
+  o[oi + 1] = y + qw * ty + (qz * tx - qx * tz);
+  o[oi + 2] = z + qw * tz + (qx * ty - qy * tx);
+}
+// normalised lerp, shortest way
+function qnlerp(o, oi, a, ai, b, bi, t) {
+  const s = (a[ai] * b[bi] + a[ai + 1] * b[bi + 1] + a[ai + 2] * b[bi + 2] + a[ai + 3] * b[bi + 3]) < 0 ? -t : t, u = 1 - t;
+  const x = u * a[ai] + s * b[bi], y = u * a[ai + 1] + s * b[bi + 1], z = u * a[ai + 2] + s * b[bi + 2], w = u * a[ai + 3] + s * b[bi + 3];
+  const l = Math.hypot(x, y, z, w) || 1;
+  o[oi] = x / l; o[oi + 1] = y / l; o[oi + 2] = z / l; o[oi + 3] = w / l;
+}
+
+function makeAnim(a, data, nb) {
+  const parents = Int32Array.from(a.parents), restQ = new Float32Array(nb * 4), restT = new Float32Array(nb * 3);
+  if (parents.length !== nb) throw new Error('bone count mismatch');
+  for (let i = 0; i < nb; i++) { restQ.set(a.rest.slice(i * 7, i * 7 + 4), i * 4); restT.set(a.rest.slice(i * 7 + 4, i * 7 + 7), i * 3); }
+  const clips = {};
+  for (const [name, c] of Object.entries(a.clips || {}))
+    clips[name] = { name, length: Math.max(1e-3, c.length), frames: c.frames, additive: !!c.additive, tracks: Int32Array.from(c.tracks),
+                    curves: Object.entries(c.curves || {}).map(([morph, off]) => ({ morph, off })) };
+  const entries = (list) => (list || []).map(e => ({ clip: clips[e.clip], chance: e.chance, blend: e.blend ?? 0.2 })).filter(e => e.clip && e.chance > 0);
+  const A = { data, nb, parents, restQ, restT, clips,
+              idle: entries(a.idle), blink: entries(a.blink), loop: (a.loop || []).map(n => clips[n]).filter(Boolean),
+              curveMorphs: [...new Set(Object.values(clips).flatMap(c => c.curves.map(x => x.morph)))] };
+  // bind pose (component space) for the skinning matrices
+  A.bindR = new Float32Array(nb * 4); A.bindP = new Float32Array(nb * 3);
+  fk(A, restQ, restT, A.bindR, A.bindP);
+  // scratch
+  const s = () => ({ Q: new Float32Array(nb * 4), T: new Float32Array(nb * 3) });
+  A.tmpA = s(); A.tmpB = s(); A.base = s(); A.R = new Float32Array(nb * 4); A.P = new Float32Array(nb * 3);
+  A.layers = [A.blink.length ? s() : null, ...A.loop.map(s)];
+  A.idleP = makePlayer(A.idle); A.blinkP = A.blink.length ? makePlayer(A.blink) : null;
+  A.loopP = A.loop.map(c => ({ cur: { c, t: 0 }, loop: true }));
+  if (A.idleP) A.idleP.cur = { c: A.idle[0].clip, t: 0 };   // open on the base idle's first frame (the static pose)
+  return A;
+}
+
+function fk(A, Q, T, R, P) {
+  const par = A.parents;
+  for (let i = 0; i < A.nb; i++) {
+    const p = par[i];
+    if (p < 0) { R.set(Q.subarray(i * 4, i * 4 + 4), i * 4); P.set(T.subarray(i * 3, i * 3 + 3), i * 3); continue; }
+    qmul(R, i * 4, R, p * 4, Q, i * 4);
+    qrot(P, i * 3, R, p * 4, T[i * 3], T[i * 3 + 1], T[i * 3 + 2]);
+    P[i * 3] += P[p * 3]; P[i * 3 + 1] += P[p * 3 + 1]; P[i * 3 + 2] += P[p * 3 + 2];
+  }
+}
+
+// RandomPlayer: plays an entry once, then blends (the next entry's blend-in time) into a weighted-random next one
+function pickEntry(list) {
+  let r = Math.random() * list.reduce((s, e) => s + e.chance, 0);
+  for (const e of list) if ((r -= e.chance) < 0) return e;
+  return list[list.length - 1];
+}
+function makePlayer(list) {
+  if (!list.length) return null;
+  return { list, cur: { c: pickEntry(list).clip, t: 0 }, prev: null, w: 1, dur: 0.2, next: pickEntry(list) };
+}
+function advancePlayer(p, dt) {
+  if (p.loop) { p.cur.t = (p.cur.t + dt) % p.cur.c.length; return; }
+  p.cur.t = Math.min(p.cur.c.length, p.cur.t + dt);
+  if (p.prev) {
+    p.prev.t = Math.min(p.prev.c.length, p.prev.t + dt);
+    p.w = Math.min(1, p.w + dt / p.dur);
+    if (p.w >= 1) p.prev = null;
+  }
+  if (!p.prev && p.cur.t >= p.cur.c.length - Math.min(p.next.blend, p.cur.c.length * 0.5)) {
+    p.prev = p.cur; p.cur = { c: p.next.clip, t: 0 }; p.dur = Math.max(1e-3, p.next.blend); p.w = 0;
+    p.next = pickEntry(p.list);
+  }
+}
+
+// one clip at time t into (Q, T), which hold the defaults (rest pose, or identity / zero for additives); curves added
+// into `curves` with `weight`
+function sampleClip(A, c, t, Q, T, curves, weight) {
+  const x = c.frames > 1 ? Math.min(c.frames - 1, Math.max(0, t) * (c.frames - 1) / c.length) : 0;
+  const f0 = Math.floor(x), f1 = Math.min(c.frames - 1, f0 + 1), a = x - f0, D = A.data, tr = c.tracks;
+  for (let k = 0; k < tr.length; k += 5) {
+    const b = tr[k], ro = tr[k + 1], rn = tr[k + 2], po = tr[k + 3], pn = tr[k + 4];
+    if (rn) qnlerp(Q, b * 4, D, ro + (rn > 1 ? f0 * 4 : 0), D, ro + (rn > 1 ? f1 * 4 : 0), a);
+    if (pn) {
+      const i0 = po + (pn > 1 ? f0 * 3 : 0), i1 = po + (pn > 1 ? f1 * 3 : 0);
+      for (let d = 0; d < 3; d++) T[b * 3 + d] = D[i0 + d] + (D[i1 + d] - D[i0 + d]) * a;
+    }
+  }
+  if (curves && weight) for (const cv of c.curves) curves[cv.morph] = (curves[cv.morph] || 0) + weight * (D[cv.off + f0] + (D[cv.off + f1] - D[cv.off + f0]) * a);
+}
+function resetPose(A, out, additive) {
+  if (additive) { out.Q.fill(0); for (let i = 3; i < out.Q.length; i += 4) out.Q[i] = 1; out.T.fill(0); }
+  else { out.Q.set(A.restQ); out.T.set(A.restT); }
+}
+// a player's pose (blending the previous clip out) into `out`
+function evalPlayer(A, p, out, additive, curves) {
+  resetPose(A, out, additive);
+  if (!p.prev) { sampleClip(A, p.cur.c, p.cur.t, out.Q, out.T, curves, 1); return; }
+  const a = A.tmpA, b = A.tmpB;
+  resetPose(A, a, additive); resetPose(A, b, additive);
+  sampleClip(A, p.prev.c, p.prev.t, a.Q, a.T, curves, 1 - p.w);
+  sampleClip(A, p.cur.c, p.cur.t, b.Q, b.T, curves, p.w);
+  for (let i = 0; i < A.nb; i++) {
+    qnlerp(out.Q, i * 4, a.Q, i * 4, b.Q, i * 4, p.w);
+    for (let d = 0; d < 3; d++) out.T[i * 3 + d] = a.T[i * 3 + d] + (b.T[i * 3 + d] - a.T[i * 3 + d]) * p.w;
+  }
+}
+
+// The current animation frame -> skinning matrices `M` and curve values. As ABP_MenuChar: idle pose, then each
+// additive as UE's ApplyMeshSpaceAdditive (mesh-space rotation' = dq * rotation, local translation += dt).
+function animFrame(A, M) {
+  const curves = {};
+  if (A.idleP) evalPlayer(A, A.idleP, A.base, false, curves); else resetPose(A, A.base, false);
+  const R = A.R, P = A.P, par = A.parents, nb = A.nb;
+  for (let i = 0; i < nb; i++) {
+    if (par[i] < 0) R.set(A.base.Q.subarray(i * 4, i * 4 + 4), i * 4); else qmul(R, i * 4, R, par[i] * 4, A.base.Q, i * 4);
+  }
+  const players = [A.blinkP, ...A.loopP];
+  players.forEach((p, k) => {
+    const L = A.layers[k];
+    if (!p || !L) return;
+    evalPlayer(A, p, L, true, curves);
+    for (let i = 0; i < nb; i++) {
+      qmul(R, i * 4, L.Q, i * 4, R, i * 4);
+      for (let d = 0; d < 3; d++) A.base.T[i * 3 + d] += L.T[i * 3 + d];
+    }
+  });
+  const T = A.base.T;
+  for (let i = 0; i < nb; i++) {
+    const p = par[i];
+    if (p < 0) { P.set(T.subarray(i * 3, i * 3 + 3), i * 3); continue; }
+    qrot(P, i * 3, R, p * 4, T[i * 3], T[i * 3 + 1], T[i * 3 + 2]);
+    P[i * 3] += P[p * 3]; P[i * 3 + 1] += P[p * 3 + 1]; P[i * 3 + 2] += P[p * 3 + 2];
+  }
+  // skinning matrix = posed * inverse(bind): rotation q = R * conj(Rb), translation P - q * Pb
+  const q = [0, 0, 0, 1], bc = [0, 0, 0, 1], t = [0, 0, 0];
+  for (let i = 0; i < nb; i++) {
+    bc[0] = -A.bindR[i * 4]; bc[1] = -A.bindR[i * 4 + 1]; bc[2] = -A.bindR[i * 4 + 2]; bc[3] = A.bindR[i * 4 + 3];
+    qmul(q, 0, R, i * 4, bc, 0);
+    qrot(t, 0, q, 0, A.bindP[i * 3], A.bindP[i * 3 + 1], A.bindP[i * 3 + 2]);
+    const [x, y, z, w] = q, m = i * 12;
+    M[m] = 1 - 2 * (y * y + z * z); M[m + 1] = 2 * (x * y - z * w); M[m + 2] = 2 * (x * z + y * w); M[m + 3] = P[i * 3] - t[0];
+    M[m + 4] = 2 * (x * y + z * w); M[m + 5] = 1 - 2 * (x * x + z * z); M[m + 6] = 2 * (y * z - x * w); M[m + 7] = P[i * 3 + 1] - t[1];
+    M[m + 8] = 2 * (x * z - y * w); M[m + 9] = 2 * (y * z + x * w); M[m + 10] = 1 - 2 * (x * x + y * y); M[m + 11] = P[i * 3 + 2] - t[2];
+  }
+  return curves;
+}
+
+const isAnimated = () => POSE === ANIM_POSE && !!SKIN?.anim;
+// writes the pose's matrices into boneMatrices (identity for the A-pose) and returns the curve values
+function updatePose(dt) {
+  if (!SKIN || !boneMatrices) return {};
+  if (isAnimated()) {
+    const A = SKIN.anim;
+    if (!animPaused && dt > 0) for (const p of [A.idleP, A.blinkP, ...A.loopP]) if (p) advancePlayer(p, dt);
+    return animFrame(A, boneMatrices);
+  }
+  const S = POSE !== BIND_POSE && SKIN.poses[POSE]?.M;
+  if (S) boneMatrices.set(S);
+  else for (let i = 0; i < SKIN.nb; i++) boneMatrices.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], i * 12);
+  return {};
+}
+
+// GPU skinning: bone weights as vertex attributes, matrices in a float texture (texel 3b + r = row r of bone b)
+function injectSkinning(sh) {
+  sh.uniforms.wiBones = boneUniform;
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', `#include <common>
+      uniform highp sampler2D wiBones;
+      attribute vec4 wiJ0; attribute vec4 wiJ1; attribute vec4 wiW0; attribute vec4 wiW1;
+      #define WI_ADD(j, w) { int b = int(j) * 3; wiR0 += (w) * texelFetch(wiBones, ivec2(b, 0), 0); wiR1 += (w) * texelFetch(wiBones, ivec2(b + 1, 0), 0); wiR2 += (w) * texelFetch(wiBones, ivec2(b + 2, 0), 0); }`)
+    .replace('#include <skinbase_vertex>', `#include <skinbase_vertex>
+      vec4 wiR0 = vec4(0.0), wiR1 = vec4(0.0), wiR2 = vec4(0.0);
+      WI_ADD(wiJ0.x, wiW0.x) WI_ADD(wiJ0.y, wiW0.y) WI_ADD(wiJ0.z, wiW0.z) WI_ADD(wiJ0.w, wiW0.w)
+      WI_ADD(wiJ1.x, wiW1.x) WI_ADD(wiJ1.y, wiW1.y) WI_ADD(wiJ1.z, wiW1.z) WI_ADD(wiJ1.w, wiW1.w)`)
+    .replace('#include <skinnormal_vertex>', `#include <skinnormal_vertex>
+      objectNormal = vec3(dot(wiR0.xyz, objectNormal), dot(wiR1.xyz, objectNormal), dot(wiR2.xyz, objectNormal));`)
+    .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+      transformed = vec3(dot(wiR0, vec4(transformed, 1.0)), dot(wiR1, vec4(transformed, 1.0)), dot(wiR2, vec4(transformed, 1.0)));`);
+}
+function setupSkinning(root) {
+  boneMatrices = null; boneUniform.value?.dispose(); boneUniform.value = null;
+  if (!SKIN) return;
+  boneMatrices = new Float32Array(SKIN.nb * 12);
+  const tex = new THREE.DataTexture(boneMatrices, SKIN.nb * 3, 1, THREE.RGBAFormat, THREE.FloatType);
+  tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  boneUniform.value = tex;
+  const jb = new THREE.InterleavedBuffer(Float32Array.from(SKIN.J), 8), wb = new THREE.InterleavedBuffer(SKIN.W, 8);
+  const done = new Set();
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });     // shadows follow the pose
+  depth.onBeforeCompile = injectSkinning; depth.customProgramCacheKey = () => 'wi-skin-shadow';
+  root.traverse((o) => {
+    if (!o.isMesh || o.geometry.attributes.position?.count !== SKIN.n) return;
+    const g = o.geometry;
+    g.setAttribute('wiJ0', new THREE.InterleavedBufferAttribute(jb, 4, 0)); g.setAttribute('wiJ1', new THREE.InterleavedBufferAttribute(jb, 4, 4));
+    g.setAttribute('wiW0', new THREE.InterleavedBufferAttribute(wb, 4, 0)); g.setAttribute('wiW1', new THREE.InterleavedBufferAttribute(wb, 4, 4));
+    const mat = o.material;
+    o.receiveShadow = true;
+    if (!/lash/i.test(mat?.name || '')) { o.castShadow = true; o.customDepthMaterial = depth; }
+    if (!mat || done.has(mat)) return;
+    done.add(mat);
+    const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+    mat.onBeforeCompile = (sh, r) => {
+      prev?.call(mat, sh, r);
+      injectSkinning(sh);
+    };
+    mat.customProgramCacheKey = () => (prevKey ? prevKey.call(mat) : '') + '|wi-gpu-skin';
+    mat.needsUpdate = true;
+  });
+}
+
+// CPU copy of the skinning (positions only), for the view's bounds
+function skinInto(dst, src, M) {
+  const { J, W, K } = SKIN;
+  for (let v = 0, n = dst.length / 3; v < n; v++) {
+    const x = src[v * 3], y = src[v * 3 + 1], z = src[v * 3 + 2];
+    let ox = 0, oy = 0, oz = 0;
+    for (let k = 0; k < K; k++) {
+      const w = W[v * K + k]; if (!w) break;
+      const m = J[v * K + k] * 12;
+      ox += w * (M[m] * x + M[m + 1] * y + M[m + 2] * z + M[m + 3]);
+      oy += w * (M[m + 4] * x + M[m + 5] * y + M[m + 6] * z + M[m + 7]);
+      oz += w * (M[m + 8] * x + M[m + 9] * y + M[m + 10] * z + M[m + 11]);
+    }
+    dst[v * 3] = ox; dst[v * 3 + 1] = oy; dst[v * 3 + 2] = oz;
+  }
+}
+
+// hair hangs off the head bone: its bind placement, then the head's skinning matrix
+const hairM = new THREE.Matrix4();
+function applyHairPose() {
+  if (!hairObj) return;
+  if (!hairObj.userData.bindMatrix) hairObj.userData.bindMatrix = hairObj.matrix.clone();
+  hairObj.matrixAutoUpdate = false;
+  hairObj.matrix.copy(hairObj.userData.bindMatrix);
+  const M = boneMatrices;
+  if (M && SKIN.head >= 0) {
+    const h = SKIN.head * 12;
+    hairObj.matrix.premultiply(hairM.set(M[h], M[h + 1], M[h + 2], M[h + 3], M[h + 4], M[h + 5], M[h + 6], M[h + 7], M[h + 8], M[h + 9], M[h + 10], M[h + 11], 0, 0, 0, 1));
+  }
+  hairObj.matrixWorldNeedsUpdate = true;
+}
+
+// --- curve morphs (blinks, breathing): only their vertices are touched per frame, on top of the preset's blend
+let animMorphs = [], animMorphKey = '';
+function setupAnimMorphs() {
+  animMorphs = []; animMorphKey = '';
+  for (const g of cpuGroups) { g.animIdx = g.animNIdx = null; g.animMorphs = []; }
+  for (const name of SKIN?.anim?.curveMorphs || []) {
+    const r = lookupMorph(name);
+    for (const e of r?.hits || []) if (e.group) { e.group.animMorphs.push({ name, k: e.k }); animMorphs.push(name); }
+  }
+  for (const g of cpuGroups) {
+    if (!g.animMorphs.length) continue;
+    const uniq = (arrs) => Uint32Array.from(new Set(arrs.flatMap(a => a ? [...a] : []))).sort();
+    g.animIdx = uniq(g.animMorphs.map(m => g.morphs[m.k].idx));
+    g.animNIdx = uniq(g.animMorphs.map(m => g.morphs[m.k].nidx));
+  }
+}
+function applyAnimMorphs(curves, force = false) {
+  const key = animMorphs.map(n => (curves[n] || 0).toFixed(3)).join();
+  if (!force && key === animMorphKey) return;
+  animMorphKey = key;
+  for (const g of cpuGroups) {
+    if (!g.animIdx) continue;
+    for (const t of g.targets) {
+      if (!t.animP) continue;
+      const P = t.pos.array, N = t.nrm?.array, I = g.animIdx, NI = g.animNIdx;
+      for (let j = 0; j < I.length; j++) { const i = I[j] * 3; P[i] = t.animP[j * 3]; P[i + 1] = t.animP[j * 3 + 1]; P[i + 2] = t.animP[j * 3 + 2]; }
+      if (N && t.animN) for (let j = 0; j < NI.length; j++) { const i = NI[j] * 3; N[i] = t.animN[j * 3]; N[i + 1] = t.animN[j * 3 + 1]; N[i + 2] = t.animN[j * 3 + 2]; }
+      for (const { name, k } of g.animMorphs) {
+        const w = curves[name] || 0;
+        if (!w) continue;
+        const m = g.morphs[k];
+        for (let j = 0; j < m.idx.length; j++) { const i = m.idx[j] * 3, q = j * 3; P[i] += w * m.pos[q]; P[i + 1] += w * m.pos[q + 1]; P[i + 2] += w * m.pos[q + 2]; }
+        if (N && m.nrm) for (let j = 0; j < m.nidx.length; j++) { const i = m.nidx[j] * 3, q = j * 3; N[i] += w * m.nrm[q]; N[i + 1] += w * m.nrm[q + 1]; N[i + 2] += w * m.nrm[q + 2]; }
+      }
+      if (N) for (let j = 0; j < NI.length; j++) { const i = NI[j] * 3, l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
+      t.pos.needsUpdate = true; if (t.nrm) t.nrm.needsUpdate = true;
+    }
+  }
+}
+// the preset's blend at the curve morphs' vertices, restored before each frame's curves are added
+function saveAnimBase(g, t) {
+  if (!g.animIdx) return;
+  const gather = (src, I) => { const o = new Float32Array(I.length * 3); for (let j = 0; j < I.length; j++) o.set(src.subarray(I[j] * 3, I[j] * 3 + 3), j * 3); return o; };
+  t.animP = gather(t.pos.array, g.animIdx);
+  t.animN = t.nrm ? gather(t.nrm.array, g.animNIdx) : null;
+}
+
+let lastCurves = {};
+function tickPose(dt) {
+  if (!SKIN || !boneMatrices || !modelRoot) return;
+  lastCurves = updatePose(dt);
+  boneUniform.value.needsUpdate = true;
+  applyHairPose();
+  applyAnimMorphs(lastCurves);
+}
+
+function renderPoseMenu() {
+  const opts = [];
+  if (SKIN?.anim) opts.push([ANIM_POSE, 'Animated', "The game's character-creation screen: idle, breathing and blinks"]);
+  for (const [k, p] of Object.entries(SKIN?.poses || {})) opts.push([k, k === 'idle' ? 'Still' : p.label, "The game's standing pose, without animation"]);
+  opts.push([BIND_POSE, 'A-pose', "The model's bind pose"]);
+  if (!opts.some(([k]) => k === POSE)) POSE = opts[0][0];
+  const box = $('poseBtns');
+  box.replaceChildren(...opts.map(([key, label, title]) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.title = title; b.dataset.pose = key;
+    b.onclick = () => setPose(key);
+    return b;
+  }));
+  box.hidden = !SKIN;
+  markPose();
+}
+function markPose() {
+  for (const b of $('poseBtns').children) { const on = b.dataset.pose === POSE; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); }
+  renderPauseButton();
+}
+function renderPauseButton() {
+  const b = $('btnPause');
+  b.hidden = !isAnimated();
+  b.textContent = animPaused ? '▶ Play' : '❚❚ Pause';
+  b.title = animPaused ? 'Resume the animation' : 'Pause the animation (the pose stays as it is)';
+}
+function setPose(key) {
+  POSE = key;
+  try { localStorage.setItem('wi.pose.v2', key); } catch { /* no storage */ }
+  markPose();
+  tickPose(0);
+}
+function togglePause() {
+  animPaused = !animPaused;
+  try { localStorage.setItem('wi.animPaused', animPaused ? '1' : '0'); } catch { /* no storage */ }
+  renderPauseButton();
+}
+async function readModelFile(rel) { return (await readUrl(join(FOLDERS.models, rel))).blob(); }
+async function openModels() {
+  try { CAT = JSON.parse(await (await readModelFile('catalog.json')).text()); }
+  catch { CAT = null; toast('No catalog.json in the models folder. Run tools/wi-export “all” first.', 6000); return false; }
+  try {
+    texCache.clear(); hairCache.clear();
+    SKIN = await loadSkin();
+    await loadLut();
+    renderPoseMenu();
+    await loadModelBuffer(await (await readModelFile(CAT.body)).arrayBuffer(), CAT.body);
+    renderLook();
+    return true;
+  } catch (e) { toast('Could not load the model: ' + (e.message || e)); return false; }
+}
+
+const texCache = new Map();
+function loadTex(rel, srgb) {
+  const key = rel + (srgb ? '|s' : '|l');
+  if (!texCache.has(key)) texCache.set(key, (async () => {
+    const url = URL.createObjectURL(await readModelFile(rel));
+    try {
+      const t = await new THREE.TextureLoader().loadAsync(url);
+      t.flipY = false;                       // glTF / Unreal UV origin is top-left
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.needsUpdate = true;
+      return t;
+    } finally { URL.revokeObjectURL(url); }
+  })().catch(e => { console.warn('texture', rel, e); return null; }));
+  return texCache.get(key);
+}
+// Assigns a texture slot asynchronously; a later call for the same slot wins.
+function setTex(mat, slot, rel, srgb) {
+  mat.userData[slot] = rel;
+  if (!rel) { if (mat[slot]) { mat[slot] = null; mat.needsUpdate = true; } return; }
+  loadTex(rel, srgb).then(t => {
+    if (!t || mat.userData[slot] !== rel) return;
+    mat[slot] = t;
+    if (slot === 'normalMap') mat.normalScale.set(1, -1);   // Unreal normal maps are DirectX-style (green down)
+    mat.needsUpdate = true;
+  });
+}
+
+let skinMaterials = [];
+let torsoLayers = null, faceLayers = null, faceLips = null, eyeUniforms = null;
+function setupBodyMaterials(root) {
+  skinMaterials = []; torsoLayers = faceLayers = faceLips = eyeUniforms = null;
+  const mats = CAT?.bodyMaterials || {};
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const name = o.material?.name || '', n = name.toLowerCase(), entry = mats[name] || {};
+    if (/lacrimal|cornea|tear|moisture|occlusion/.test(n)) { o.visible = false; return; }
+    if (/lash/.test(n)) {
+      if (!entry.alpha) { o.visible = false; return; }
+      o.material = new THREE.MeshStandardMaterial({ name, color: 0x15100d, roughness: 0.8, alphaTest: 0.3, alphaToCoverage: true, side: THREE.DoubleSide });
+      setTex(o.material, 'alphaMap', entry.alpha, false);
+      return;
+    }
+    if (/teeth|tongue|mouth/.test(n)) { o.material = new THREE.MeshStandardMaterial({ name, color: 0xe4dac8, roughness: 0.4 }); return; }
+    const mat = new THREE.MeshStandardMaterial({ name, roughness: /eye/.test(n) ? 0.25 : 0.55 });
+    setTex(mat, 'map', entry.diffuse, true);
+    setTex(mat, 'normalMap', entry.normal, false);
+    if (/eye/.test(n)) eyeUniforms = addIrisLayer(mat);
+    else {
+      mat.userData.part = /face|head/.test(n) ? 'face' : /torso/.test(n) ? 'torso' : /arm/.test(n) ? 'arms' : /leg/.test(n) ? 'legs' : null;
+      if (mat.userData.part === 'torso') torsoLayers = addColorLayers(mat, 1);        // pubic hair
+      if (mat.userData.part === 'face') { faceLayers = addColorLayers(mat, 2); faceLips = entry.lips || null; }   // makeup, lipstick
+      skinMaterials.push(mat);
+    }
+    o.material = mat;
+  });
+}
+
+// ---------- colour layers on skin: mask (UV space of that body part) * strength blends a colour over the diffuse ----------
+// Torso: pubic hair (PubicHairMasks, applied by the game through its tattoo layer, pubicHairColor).
+// Face: makeup (MakeupMasks, makeupCOlor; its alpha is the strength) and lipstick (the face's "Lips Mask",
+// lipStickColor, lipStickIntensity), mirroring the face material's MakeupMask/MakeupColor and Lips Mask/Lipstick params.
+function addColorLayers(mat, count) {
+  const layers = Array.from({ length: count }, () => ({ map: { value: null }, color: { value: new THREE.Color() }, amt: { value: 0 }, rel: null, loaded: null, want: 0 }));
+  mat.onBeforeCompile = (sh) => {
+    let decl = '', code = '';
+    layers.forEach((l, i) => {
+      Object.assign(sh.uniforms, { [`layerMap${i}`]: l.map, [`layerColor${i}`]: l.color, [`layerAmt${i}`]: l.amt });
+      decl += `uniform sampler2D layerMap${i};\nuniform vec3 layerColor${i};\nuniform float layerAmt${i};\n`;
+      code += `diffuseColor.rgb = mix( diffuseColor.rgb, layerColor${i}, clamp( layerAmt${i} * texture2D( layerMap${i}, vMapUv ).r, 0.0, 1.0 ) );\n`;
+    });
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + decl)
+      .replace('#include <map_fragment>', `#include <map_fragment>\n#if defined( USE_MAP )\n${code}#endif`);
+  };
+  mat.customProgramCacheKey = () => `wi-skin-layers-${count}`;
+  return layers;
+}
+function setColorLayer(layer, rel, rgb, amount) {
+  if (!layer) return;
+  layer.color.value.setRGB(...rgb, THREE.LinearSRGBColorSpace);
+  layer.rel = rel; layer.want = rel ? Math.max(0, amount) : 0;
+  if (!rel) { layer.amt.value = 0; return; }
+  if (layer.loaded === rel) { layer.amt.value = layer.want; return; }
+  loadTex(rel, false).then(t => {
+    if (!t || layer.rel !== rel) return;
+    layer.map.value = t; layer.loaded = rel; layer.amt.value = layer.want;
+  });
+}
+const rgbOf = (c, fallback = [0, 0, 0]) => isColor(c) ? [c.r, c.g, c.b] : fallback;
+function updateColorLayers() {
+  if (!CAT) return;
+  setColorLayer(torsoLayers?.[0], CAT.pubicMasks?.[S.doc.pubicHairIndex] || null,
+    rgbOf(S.doc.pubicHairColor, CAT.defaultPubicColor || [0, 0, 0]), 1);
+  const mk = S.doc.makeupCOlor;
+  setColorLayer(faceLayers?.[0], CAT.makeupMaskTex?.[S.doc.makeupMaskIndex] || null, rgbOf(mk), isColor(mk) ? Math.min(1, mk.a ?? 1) : 0);
+  setColorLayer(faceLayers?.[1], faceLips, rgbOf(S.doc.lipStickColor), Math.min(1, S.doc.lipStickIntensity ?? 0));
+}
+
+// ---------- eye colour ----------
+// The body's eyes use a Daz texture whose bottom-left / bottom-right tiles hold the irises (u < 0.5 = the
+// character's right eye, u > 0.5 = left). The game's eye colours are full-disc iris textures, so the visible
+// iris band of each tile (pupil edge DAZ_PUPIL to limbus DAZ_RIM, measured) is remapped radially onto the
+// chosen iris texture's pupil..rim band (measured per texture by the exporter).
+function addIrisLayer(mat) {
+  const u = {
+    irisMapL: { value: null }, irisMapR: { value: null }, irisOnL: { value: 0 }, irisOnR: { value: 0 },
+    irisBandL: { value: new THREE.Vector2(0.24, 0.49) }, irisBandR: { value: new THREE.Vector2(0.24, 0.49) },
+    relL: null, relR: null,
+  };
+  mat.onBeforeCompile = (sh) => {
+    for (const k of ['irisMapL', 'irisMapR', 'irisOnL', 'irisOnR', 'irisBandL', 'irisBandR']) sh.uniforms[k] = u[k];
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D irisMapL; uniform sampler2D irisMapR;
+        uniform float irisOnL; uniform float irisOnR;
+        uniform vec2 irisBandL; uniform vec2 irisBandR;
+        #define DAZ_PUPIL 0.072
+        #define DAZ_RIM 0.200`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        #if defined( USE_MAP )
+        if ( vMapUv.y > 0.5 ) {
+          bool left = vMapUv.x > 0.5;
+          vec2 d = vMapUv - ( left ? vec2( 0.7483, 0.7449 ) : vec2( 0.2503, 0.7456 ) );
+          float r = length( d );
+          float on = left ? irisOnL : irisOnR;
+          if ( on > 0.5 && r > DAZ_PUPIL && r < DAZ_RIM ) {
+            vec2 band = left ? irisBandL : irisBandR;
+            float rr = mix( band.x, band.y, ( r - DAZ_PUPIL ) / ( DAZ_RIM - DAZ_PUPIL ) );
+            vec2 iuv = vec2( 0.5 ) + d / max( r, 1e-5 ) * rr;
+            vec3 iris = left ? texture2D( irisMapL, iuv ).rgb : texture2D( irisMapR, iuv ).rgb;
+            diffuseColor.rgb = mix( diffuseColor.rgb, iris, smoothstep( DAZ_RIM, DAZ_RIM - 0.012, r ) );
+          }
+        }
+        #endif`);
+  };
+  mat.customProgramCacheKey = () => 'wi-eye-iris';
+  return u;
+}
+function updateEyes() {
+  if (!eyeUniforms || !CAT) return;
+  const both = S.doc.eyeColorIndex;
+  const set = (side, idx) => {
+    const e = CAT.eyeIris?.[idx];
+    const rel = e?.tex || null;
+    eyeUniforms['rel' + side] = rel;
+    if (!rel) { eyeUniforms['irisOn' + side].value = 0; return; }
+    eyeUniforms['irisBand' + side].value.set(e.pupil ?? 0.24, e.rim ?? 0.49);
+    loadTex(rel, true).then(t => {
+      if (!t || eyeUniforms['rel' + side] !== rel) return;
+      eyeUniforms['irisMap' + side].value = t; eyeUniforms['irisOn' + side].value = 1;
+    });
+  };
+  // presets use either eyeColorIndex (both eyes) or eyeColorLeftIndex/eyeColorRightIndex
+  set('L', S.doc.eyeColorLeftIndex ?? both);
+  set('R', S.doc.eyeColorRightIndex ?? both);
+}
+
+// ---------- hair ----------
+let hairObj = null, hairShown = null;
+const hairCache = new Map();
+const hairMaterials = new Set();
+
+// Hair cards: a plain alpha test on mip-mapped strand masks turns each card into a mushy solid blade at
+// any distance (averaged strands pass the threshold) and lets the scalp show between cards. Instead:
+// sample the mask one mip sharper, turn it into a ~1px anti-aliased edge at the cut-off (alpha
+// sharpening) and let MSAA alpha-to-coverage smooth it. Without MSAA it falls back to a hard cut.
+const HAIR_CUTOFF = 0.3;
+let msaa = null;
+const hasMsaa = () => msaa ??= (() => { const gl = renderer.getContext(); return !!gl.getContextAttributes()?.antialias && gl.getParameter(gl.SAMPLES) > 1; })();
+
+function makeHairMaterial(me) {
+  // cut-out from a separate mask, or from the diffuse texture's own alpha (hair props, dreadlocks)
+  const card = !!me?.alpha || !!me?.diffuseAlpha;
+  const tinted = !!me?.alpha || !!me?.root;
+  const a2c = card && hasMsaa();
+  const m = new THREE.MeshStandardMaterial({ name: me?.material || 'hair', roughness: 0.5, side: THREE.DoubleSide,
+    alphaToCoverage: a2c });
+  setTex(m, 'map', me?.diffuse, true);
+  setTex(m, 'alphaMap', me?.alpha, false);
+  setTex(m, 'normalMap', me?.normal, false);
+  if (!card && !tinted) return m;
+  m.defines = { ...(card ? { WI_CARD: '', WI_CUTOFF: HAIR_CUTOFF.toFixed(3) } : {}), ...(a2c ? { WI_A2C: '' } : {}) };
+  // The "Root" mask is 0 at the scalp and 1 at the tip; the material's TipPower keeps most of the
+  // length in the root colour and blends to the tip colour near the ends: tip = mask ^ TipPower.
+  const u = { rootColor: { value: new THREE.Color(1, 1, 1) }, tipColor: { value: new THREE.Color(1, 1, 1) },
+              rootMap: { value: null }, hasRoot: { value: 0 }, tipPower: { value: me?.tipPower ?? 1 } };
+  if (me?.root) loadTex(me.root, false).then(t => { if (t) { u.rootMap.value = t; u.hasRoot.value = 1; } });
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u);
+    let fs = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 rootColor;\nuniform vec3 tipColor;\nuniform sampler2D rootMap;\nuniform float hasRoot;\nuniform float tipPower;')
+      .replace('#include <alphamap_fragment>', `
+        #ifdef USE_ALPHAMAP
+          diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv, -1.0 ).g;   // one mip sharper: keeps thin strands
+        #endif
+        #ifdef WI_CARD
+          diffuseColor.a = clamp( ( diffuseColor.a - WI_CUTOFF ) / max( fwidth( diffuseColor.a ), 1e-4 ) + 0.5, 0.0, 1.0 );
+          #ifdef WI_A2C
+            if ( diffuseColor.a <= 0.0 ) discard;
+          #else
+            if ( diffuseColor.a < 0.5 ) discard;
+          #endif
+        #endif`);
+    if (tinted) fs = fs.replace('#include <map_fragment>', `#include <map_fragment>
+        #if defined( USE_MAP )
+          vec2 hairUv = vMapUv;
+        #elif defined( USE_ALPHAMAP )
+          vec2 hairUv = vAlphaMapUv;
+        #else
+          vec2 hairUv = vec2( 0.5 );
+        #endif
+        float tipAmt = hasRoot > 0.5 ? pow( clamp( texture2D( rootMap, hairUv ).r, 0.0, 1.0 ), max( tipPower, 0.01 ) ) : 0.0;
+        diffuseColor.rgb *= mix( rootColor, tipColor, tipAmt );`);
+    sh.fragmentShader = fs;
+  };
+  m.customProgramCacheKey = () => `wi-hair-${card}-${tinted}-${a2c}`;
+  if (tinted) { m.userData.hair = u; hairMaterials.add(m); }
+  return m;
+}
+
+function loadHair(entry) {
+  if (!hairCache.has(entry.index)) hairCache.set(entry.index, (async () => {
+    const buf = await (await readModelFile(entry.file)).arrayBuffer();
+    const gltf = await new GLTFLoader().parseAsync(buf, '');
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      o.frustumCulled = false;
+      if (/apexproxy/i.test(o.material?.name || '')) { o.visible = false; return; }   // hidden physics proxy (older exports)
+      const me = entry.materials?.[o.material?.name] || entry.override;
+      o.material = makeHairMaterial(me);
+      addFilm(o.material);
+      o.castShadow = o.receiveShadow = true;
+      if (me?.alpha || me?.diffuseAlpha) o.customDepthMaterial = hairShadowMaterial();
+    });
+    gltf.scene.name = entry.name;
+    return gltf.scene;
+  })().catch(e => { toast(`Hair ${entry.name}: ${e.message}`); return null; }));
+  return hairCache.get(entry.index);
+}
+
+async function updateHair() {
+  if (!CAT || !modelRoot) return;
+  const entry = CAT.hair?.[S.doc.hairTypeIndex];
+  const want = entry?.file ? entry.index : null;
+  if (want !== hairShown) {
+    hairShown = want;
+    if (hairObj) { hairObj.removeFromParent(); hairObj = null; }
+    if (want !== null) {
+      const obj = await loadHair(entry);
+      if (hairShown !== want || !obj) return;
+      hairObj = obj; modelRoot.add(obj); applyHairPose();
+    }
+  }
+  const lin = (c, fb) => isColor(c) ? [c.r, c.g, c.b] : fb;
+  const root = lin(S.doc.hairRootColor, CAT.defaultHairRoot || [1, 1, 1]);
+  const tip = lin(S.doc.hairTipColor, CAT.defaultHairTip || root);
+  for (const m of hairMaterials) {
+    m.userData.hair.rootColor.value.setRGB(...root, THREE.LinearSRGBColorSpace);
+    m.userData.hair.tipColor.value.setRGB(...tip, THREE.LinearSRGBColorSpace);
+  }
+}
+
+// ---------- morph categorisation ----------
+const CATS = [
+  ['Head presets', (n) => /\bHead\b/.test(n)],
+  ['Body presets', (n) => /\bBody( Morph)?$/.test(n) && !/^body /i.test(n)],
+  ['Ears', (n) => /\bears?\b/i.test(n)],
+  ['Face', (n) => /^(face|nose|eyes?|brows?|mouth|lips|jaw|chin|cheeks|cartoon|head preset)\b/i.test(n) || /Pupil|Teeth/i.test(n)],
+  ['Chest', (n) => /^(breasts?|areolae|nipples?)\b/i.test(n)],
+  ['Body', (n) => /^(body|waist|thighs?|glutes?|gluteus|hip|iliac|calves|fitness|voluptuous|bodybuilder|slim|buff|all muscle|sacral|adductors)/i.test(n)],
+  ['Other', () => true],
+];
+const catOf = (n) => CATS.find(([, f]) => f(n))[0];
+const openCats = new Set(CATS.map(([c]) => c));
+
+// One entry per morph: preset spellings win over the model's (e.g. "anya Head" vs "Anya Head").
+function allMorphNames() {
+  const byKey = new Map();
+  const add = (n) => { const k = norm(n); if (!byKey.has(k)) byKey.set(k, n); };
+  for (const k of MORPH_SETS) for (const n of Object.keys(S.doc[k] || {})) add(n);
+  KNOWN_MORPHS.forEach(add);
+  modelMorphNames.forEach(add);
+  return [...byKey.values()];
+}
+
+function renderMorphs() {
+  const box = $('morphList'); box.innerHTML = '';
+  const block = S.doc[MORPH_SET];
+  const filter = $('morphFilter').value.trim().toLowerCase();
+  const showAll = $('showAll').checked, nonZero = $('onlyNonZero').checked;
+  // With a model loaded, hide keys that resolve to no morph: the game ignores them too.
+  // They stay in the preset data untouched (and are saved), just not shown.
+  const names = (showAll ? allMorphNames() : Object.keys(block))
+    .filter(n => !modelRoot || lookupMorph(n))
+    .filter(n => !filter || n.toLowerCase().includes(filter))
+    .filter(n => !nonZero || (block[n] ?? 0) !== 0)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const groups = new Map(CATS.map(([c]) => [c, []]));
+  for (const n of names) groups.get(catOf(n)).push(n);
+
+  for (const [cat, list] of groups) {
+    if (!list.length) continue;
+    const det = document.createElement('details');
+    det.open = openCats.has(cat) || !!filter;
+    det.ontoggle = () => { if (!filter) det.open ? openCats.add(cat) : openCats.delete(cat); };
+    const inPreset = list.filter(n => n in block).length;
+    det.innerHTML = `<summary>${cat} <span class="count">(${inPreset}/${list.length} in preset)</span></summary>`;
+    for (const n of list) det.appendChild(morphRow(n));
+    box.appendChild(det);
+  }
+  if (!names.length) box.innerHTML = '<p class="note">No morphs match.</p>';
+}
+
+function morphRow(name) {
+  const block = S.doc[MORPH_SET];
+  const present = name in block;
+  const v = typeof block[name] === 'number' ? block[name] : 0;
+  const row = document.createElement('div');
+  row.className = 'row' + (present ? '' : ' absent');
+  const dot = document.createElement('span'); dot.className = 'dot';
+  const label = document.createElement('span'); label.className = 'name'; label.textContent = name;
+  label.title = name + ' (double-click to reset to 0)';
+  const range = document.createElement('input'); range.type = 'range'; range.step = '0.01';
+  range.min = Math.min(SLIDER_MIN, v); range.max = Math.max(SLIDER_MAX, v); range.value = v;
+  const num = document.createElement('input'); num.type = 'number'; num.step = '0.01'; num.value = round(v);
+  const x = document.createElement('button'); x.className = 'x'; x.textContent = '×';
+  x.title = present ? 'Remove from preset' : 'Not in preset'; x.disabled = !present;
+
+  function set(val, from) {
+    if (!Number.isFinite(val)) return;
+    block[name] = val;
+    if (from !== range) { range.min = Math.min(SLIDER_MIN, val); range.max = Math.max(SLIDER_MAX, val); range.value = val; }
+    if (from !== num) num.value = round(val);
+    row.classList.remove('absent'); x.disabled = false; x.title = 'Remove from preset';
+    setDirty(); scheduleMorphs(); syncRaw();
+  }
+  range.oninput = () => set(parseFloat(range.value), range);
+  num.oninput = () => set(parseFloat(num.value), num);
+  label.ondblclick = () => set(0);
+  x.onclick = () => { delete block[name]; setDirty(); applyMorphs(); syncRaw(); renderMorphs(); };
+  row.append(dot, label, range, num, x);
+  updateDot(dot, name);
+  return row;
+}
+
+function updateDot(dot, name) {
+  if (!modelRoot) { dot.title = 'No model loaded'; return; }
+  const hit = lookupMorph(name);
+  dot.classList.add(hit ? 'ok' : 'miss');
+  dot.title = !hit ? 'No such morph on the model (the game ignores this key too)'
+    : hit.alias ? `Game slider label for “${hit.target}”` : 'Found on model';
+}
+
+// ---------- appearance fields ----------
+const isColor = (v) => v && typeof v === 'object' && !Array.isArray(v) && ['r', 'g', 'b'].every(k => typeof v[k] === 'number');
+const lin2srgb = (c) => { c = Math.min(1, Math.max(0, c)); return c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055; };
+const srgb2lin = (c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const toHex = (col) => '#' + ['r', 'g', 'b'].map(k => Math.round(lin2srgb(col[k]) * 255).toString(16).padStart(2, '0')).join('');
+const prettyKey = (k) => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+
+// Index fields: how many entries the game's table has (from the catalog; fallbacks match the current game)
+// and what entry i is called.
+const shortName = (p) => p?.split('/').pop().replace(/\.(png|jpg)$/, '');
+const INDEX_TABLES = {
+  hairTypeIndex:      { count: () => CAT?.hair?.length ?? 41, name: (i) => CAT?.hair?.[i]?.name?.replace(/^DA_/, '') },
+  skinTextureIndex:   { count: () => CAT?.skinSets?.length ?? 6, name: (i) => shortName(CAT?.skinSets?.[i]?.face?.diffuse)?.replace(/[_.].*$/, '') },
+  pubicHairIndex:     { count: () => CAT?.pubicMasks?.length ?? 14, name: (i) => i === 0 ? 'none' : shortName(CAT?.pubicMasks?.[i])?.replace(/^Tattoo_Pubic_Hair_|_Mask$/g, '') },
+  eyeColorIndex:      { count: () => CAT?.eyeColors?.length ?? 10, name: (i) => CAT?.eyeColors?.[i]?.replace(/^MI_(Female_)?Eye_?/, '') },
+  eyeColorLeftIndex:  { count: () => CAT?.eyeColors?.length ?? 10, name: (i) => CAT?.eyeColors?.[i]?.replace(/^MI_(Female_)?Eye_?/, '') },
+  eyeColorRightIndex: { count: () => CAT?.eyeColors?.length ?? 10, name: (i) => CAT?.eyeColors?.[i]?.replace(/^MI_(Female_)?Eye_?/, '') },
+  makeupMaskIndex:    { count: () => CAT?.makeupMasks?.length ?? 32, name: (i) => CAT?.makeupMasks?.[i] },
+};
+// Slider ranges for the plain number fields (widened automatically if a preset goes beyond them)
+const FLOAT_RANGES = { lipStickIntensity: [0, 1], tattooOpacity: [0, 2], eyeEmissiveStrength: [0, 20], tattooEmissive: [0, 10] };
+
+// One row in the same layout as a morph slider: [spacer] [label] [slider] [number] [spacer]
+function sliderRow({ label, title, value, min, max, step, int, onChange, hint }) {
+  const row = document.createElement('div'); row.className = 'row';
+  const name = document.createElement('span'); name.className = 'name'; name.title = title;
+  const nameText = document.createTextNode(label);
+  const hintEl = document.createElement('span'); hintEl.className = 'hint';
+  name.append(nameText, hintEl);
+  const range = document.createElement('input'); range.type = 'range'; range.step = step;
+  const num = document.createElement('input'); num.type = 'number'; num.step = step;
+  const show = (v, from) => {
+    if (from !== range) { range.min = Math.min(min, v); range.max = Math.max(max, v); range.value = v; }
+    if (from !== num) num.value = int ? v : round(v);
+    const h = hint?.(v); hintEl.textContent = h ? ` · ${h}` : '';
+  };
+  const set = (v, from) => {
+    if (!Number.isFinite(v)) return;
+    if (int) v = Math.round(v);
+    show(v, from); onChange(v);
+  };
+  range.oninput = () => set(parseFloat(range.value), range);
+  num.oninput = () => set(int ? parseInt(num.value, 10) : parseFloat(num.value), num);
+  show(value);
+  row.append(document.createElement('span'), name, range, num, document.createElement('span'));
+  return row;
+}
+
+function renderLook() {
+  const box = $('lookList'); box.innerHTML = '';
+  const commit = () => { setDirty(); syncRaw(); applyLook(); };
+  for (const [k, v] of Object.entries(S.doc)) {
+    if (MORPH_SETS.includes(k)) continue;
+    const label = prettyKey(k).replace(/ Index$/, '');
+    if (typeof v === 'number') {
+      const table = INDEX_TABLES[k];
+      if (table || (Number.isInteger(v) && /Index$/.test(k))) {
+        const max = Math.max((table?.count() ?? 10) - 1, 0);
+        box.appendChild(sliderRow({ label, title: k, value: v, min: 0, max, step: '1', int: true,
+          hint: (i) => table ? (table.name(i) ?? (i > max ? 'out of range' : '')) : '',
+          onChange: (x) => { S.doc[k] = x; commit(); } }));
+      } else {
+        const [min, max] = FLOAT_RANGES[k] || [0, Math.max(1, Math.ceil(v * 2))];
+        box.appendChild(sliderRow({ label, title: k, value: v, min, max, step: '0.01',
+          onChange: (x) => { S.doc[k] = x; commit(); } }));
+      }
+      continue;
+    }
+    const row = document.createElement('div'); row.className = 'row';
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = label; name.title = k;
+    if (isColor(v)) {
+      // colour picker where the slider goes, alpha in the number box
+      const c = document.createElement('input'); c.type = 'color'; c.value = toHex(v);
+      if (['r', 'g', 'b'].some(ch => v[ch] > 1)) c.title = 'HDR values above 1 are clamped by the picker';
+      const a = document.createElement('input'); a.type = 'number'; a.step = '0.05'; a.min = 0; a.max = 1;
+      a.value = v.a ?? 1; a.title = 'Alpha';
+      c.oninput = () => {
+        ['r', 'g', 'b'].forEach((ch, i) => v[ch] = srgb2lin(parseInt(c.value.substr(1 + i * 2, 2), 16) / 255));
+        commit();
+      };
+      a.oninput = () => { const n = parseFloat(a.value); if (Number.isFinite(n)) { v.a = n; commit(); } };
+      row.append(document.createElement('span'), name, c, a, document.createElement('span'));
+    } else if (typeof v === 'boolean') {
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = v;
+      cb.onchange = () => { S.doc[k] = cb.checked; commit(); };
+      row.append(document.createElement('span'), name, cb, document.createElement('span'), document.createElement('span'));
+    } else {
+      const code = document.createElement('code'); code.textContent = JSON.stringify(v);
+      code.title = 'Kept as-is (edit in Raw JSON)';
+      row.append(document.createElement('span'), name, code);
+      row.classList.add('wide');
+    }
+    box.appendChild(row);
+  }
+}
+
+// ---------- raw ----------
+function syncRaw() { if (!$('tab-raw').hidden) $('raw').value = ueStringify(S.doc); }
+function applyRaw() {
+  try {
+    const d = parsePreset($('raw').value);
+    for (const k of MORPH_SETS) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
+    S.doc = d; setDirty(); renderAll(); $('rawMsg').textContent = 'Applied.';
+  } catch (e) { $('rawMsg').textContent = 'Invalid JSON: ' + e.message; }
+}
+
+function renderAll() { renderMorphs(); renderLook(); syncRaw(); applyMorphs(); applyLook(); }
+
+// ---------- 3D viewer ----------
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x101115);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+// ---------- lighting ----------
+// "studio": even, bright light for judging shapes. "game": the character-creation screen, as set up in the game's level
+// MainMenu2: the character tagged "Custom" stands in the ship's cabin, lit by a BP_3PointLight (key / fill / back
+// 100 / 50 / 5 lm at 60 % by day) turned 60 degrees to it, so the "key" is a rim light from behind; plus a flat sky
+// light (0.143) and the level's post-process: film curve, colour grading and LUT (wiFilm). Not reproduced: sunlight
+// through openings, bloom, depth of field, subsurface scattering, and the game's auto exposure (GAME_EXPOSURE, by eye).
+const GAME_EXPOSURE = 2.5;
+const lightRigs = { studio: new THREE.Group(), game: new THREE.Group() };
+{
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x3a3a44, 1.2);
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2, 4, 3);
+  const rim = new THREE.DirectionalLight(0xffd7a0, 1.2); rim.position.set(-3, 2, -3);
+  lightRigs.studio.add(hemi, key, rim);
+
+  // positions: rig in the character's space, in metres; candela = lumens / pi (rectangular light); inverse-square falloff
+  const spot = (lumens, color, pos, angle, shadow) => {
+    const l = new THREE.SpotLight(color, lumens / Math.PI, 0, THREE.MathUtils.degToRad(angle), 0.6, 2);
+    l.position.set(...pos); l.target.position.set(0, 1.0, 0);
+    if (shadow) {
+      l.castShadow = true;
+      l.shadow.mapSize.set(2048, 2048); l.shadow.camera.near = 1; l.shadow.camera.far = 12;
+      l.shadow.bias = -0.0004; l.shadow.normalBias = 0.004; l.shadow.radius = 2;
+    }
+    lightRigs.game.add(l, l.target);
+  };
+  spot(60, 0xffffff, [-4.975, 2.313, -2.485], 18, true);    // key
+  spot(30, 0xffffff, [-1.275, 2.313, 3.923], 22, true);     // fill
+  spot(3, 0xd1d4ff, [0.009, 2.213, -1.552], 60, false);     // back (casts no shadows in the game either)
+  // uniform sky radiance L -> irradiance pi * L; the lower hemisphere is mostly blacked out
+  const sky = new THREE.HemisphereLight(0xb4c4da, 0xb4c4da, 0.143 * Math.PI);
+  sky.groundColor.multiplyScalar(0.25);
+  lightRigs.game.add(sky);
+}
+scene.add(lightRigs.studio, lightRigs.game);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+// The level's PostProcessVolume as Unreal applies it: grading (gamma, gain, offset) and the ACES film curve in AP1 with
+// slope 0.8 / toe 0.6, then the 16^3 LUT on the sRGB-encoded result. Used by the model's materials in "game" light;
+// "studio" keeps the renderer's tone mapping.
+const film = { wiGame: { value: 0 }, wiExposure: { value: GAME_EXPOSURE }, wiLut: { value: null }, wiLutOn: { value: 0 } };
+const FILM_GLSL = `
+uniform float wiGame; uniform float wiExposure; uniform sampler2D wiLut; uniform float wiLutOn;
+const mat3 WI_709_AP1 = mat3(0.613097, 0.070194, 0.020616, 0.339523, 0.916354, 0.109570, 0.047379, 0.013452, 0.869815);
+const mat3 WI_AP1_709 = mat3(1.704859, -0.130078, -0.023964, -0.621715, 1.140734, -0.128975, -0.083299, -0.010560, 1.153013);
+const vec3 WI_LUMA = vec3(0.272229, 0.674082, 0.053690);
+vec3 wiCurve(vec3 c) {
+  const float slope = 0.8, toe = 0.6, shoulder = 0.26, whiteClip = 0.04;
+  const float toeScale = 1.0 - toe, shoulderScale = 1.0 + whiteClip - shoulder;
+  float bt = 0.18 / toeScale - 1.0;
+  float toeMatch = log(0.18) / log(10.0) - 0.5 * log((1.0 + bt) / (1.0 - bt)) * (toeScale / slope);
+  float straightMatch = (1.0 - toe) / slope - toeMatch, shoulderMatch = shoulder / slope - straightMatch;
+  vec3 x = log(max(c, vec3(1e-6))) / log(10.0);
+  vec3 straight = slope * (x + straightMatch);
+  vec3 lo = 2.0 * toeScale / (1.0 + exp(-2.0 * slope / toeScale * (x - toeMatch)));
+  vec3 hi = 1.0 + whiteClip - 2.0 * shoulderScale / (1.0 + exp(2.0 * slope / shoulderScale * (x - shoulderMatch)));
+  lo = mix(straight, lo, vec3(lessThan(x, vec3(toeMatch))));
+  hi = mix(straight, hi, vec3(greaterThan(x, vec3(shoulderMatch))));
+  vec3 t = clamp((x - toeMatch) / (shoulderMatch - toeMatch), 0.0, 1.0);
+  if (shoulderMatch < toeMatch) t = 1.0 - t;
+  t = (3.0 - 2.0 * t) * t * t;
+  return mix(lo, hi, t);
+}
+vec3 wiLookup(vec3 c) {      // 256x16: 16 tiles by blue, red across, green down
+  c = clamp(c, 0.0, 1.0) * 15.0;
+  float b0 = floor(c.b), b1 = min(b0 + 1.0, 15.0);
+  vec2 uv = (c.rg + 0.5) / vec2(256.0, 16.0);
+  return mix(texture2D(wiLut, uv + vec2(b0 / 16.0, 0.0)).rgb, texture2D(wiLut, uv + vec2(b1 / 16.0, 0.0)).rgb, c.b - b0);
+}
+vec3 wiFilm(vec3 c) {
+  c = max(WI_709_AP1 * (c * wiExposure), vec3(0.0));
+  float shadows = 1.0 - smoothstep(0.0, 0.09, dot(c, WI_LUMA));
+  vec3 gamma = vec3(1.0, 0.979324, 0.897506) * mix(vec3(1.0), vec3(1.008033, 1.025536, 1.2), shadows);
+  c = max(pow(c, 1.0 / gamma) * vec3(0.931275, 0.96715, 1.0) + vec3(0.0, -0.003065, -0.004902), vec3(0.0));
+  c = mix(vec3(dot(c, WI_LUMA)), c, 0.96);
+  c = wiCurve(c);
+  c = mix(vec3(dot(c, WI_LUMA)), c, 0.93);
+  c = clamp(WI_AP1_709 * c, 0.0, 1.0);
+  if (wiLutOn > 0.5) {
+    vec3 e = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, vec3(greaterThan(c, vec3(0.0031308))));
+    e = wiLookup(e);
+    c = mix(e / 12.92, pow((e + 0.055) / 1.055, vec3(2.4)), vec3(greaterThan(e, vec3(0.04045))));
+  }
+  return c;
+}`;
+function addFilm(mat) {
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+  mat.onBeforeCompile = (sh, r) => {
+    prev?.call(mat, sh, r);
+    Object.assign(sh.uniforms, film);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + FILM_GLSL)
+      .replace('#include <tonemapping_fragment>', `if (wiGame > 0.5) gl_FragColor.rgb = wiFilm(gl_FragColor.rgb);
+        else {
+          #include <tonemapping_fragment>
+        }`);
+  };
+  mat.customProgramCacheKey = () => (prevKey ? prevKey.call(mat) : '') + '|wi-film';
+  mat.needsUpdate = true;
+}
+async function loadLut() {
+  film.wiLut.value?.dispose(); film.wiLut.value = null; film.wiLutOn.value = 0;
+  if (!CAT?.menuLut) return;
+  try {
+    const bmp = await createImageBitmap(await readModelFile(CAT.menuLut), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const t = new THREE.Texture(bmp);
+    t.flipY = false; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+    film.wiLut.value = t; film.wiLutOn.value = 1;
+  } catch (e) { toast('Colour grading not loaded: ' + (e.message || e)); }
+}
+
+let LIGHT = (() => { try { return localStorage.getItem('wi.light') === 'studio' ? 'studio' : 'game'; } catch { return 'game'; } })();
+function setLight(key) {
+  LIGHT = key;
+  try { localStorage.setItem('wi.light', key); } catch { /* no storage */ }
+  for (const [k, g] of Object.entries(lightRigs)) g.visible = k === key;
+  film.wiGame.value = key === 'game' ? 1 : 0;
+  scene.background.set(key === 'game' ? 0x15110e : 0x101115);
+  for (const b of $('lightBtns').children) { const on = b.dataset.light === key; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); }
+}
+for (const b of $('lightBtns').children) b.onclick = () => setLight(b.dataset.light);
+setLight(LIGHT);
+
+// Hair cards need their cut-out in the shadows too (three.js only does that for alphaTest materials).
+function hairShadowMaterial() {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', `if (diffuseColor.a < ${HAIR_CUTOFF.toFixed(3)}) discard;`); };
+  m.customProgramCacheKey = () => 'wi-hair-shadow';
+  return m;
+}
+// its textures arrive after the first frame: recompile when they do
+function refreshHairShadow() {
+  hairObj?.traverse((o) => {
+    const d = o.customDepthMaterial;
+    if (!d) return;
+    const key = `${o.material.map?.uuid}|${o.material.alphaMap?.uuid}`;
+    if (d.userData.key !== key) { d.userData.key = key; d.map = o.material.map; d.alphaMap = o.material.alphaMap; d.needsUpdate = true; }
+  });
+}
+const grid = new THREE.GridHelper(4, 20, 0x3a3d48, 0x24262e); scene.add(grid);
+
+let modelRoot = null;
+let modelMorphIndex = new Map();   // norm(name) -> [{ mesh, idx }]
+let modelMorphNames = [];
+const skinMat = new THREE.MeshStandardMaterial({ color: 0xc9a28c, roughness: 0.6 });
+const placeholder = buildMannequin();
+scene.add(placeholder);
+
+function buildMannequin() {
+  const g = new THREE.Group();
+  const part = (geo, x, y, z, rz = 0) => { const m = new THREE.Mesh(geo, skinMat); m.position.set(x, y, z); m.rotation.z = rz; g.add(m); };
+  part(new THREE.SphereGeometry(0.11, 32, 16), 0, 1.6, 0);                 // head
+  part(new THREE.CapsuleGeometry(0.045, 0.06, 6, 12), 0, 1.47, 0);         // neck
+  part(new THREE.CapsuleGeometry(0.15, 0.34, 8, 20), 0, 1.2, 0);           // torso
+  part(new THREE.CapsuleGeometry(0.14, 0.08, 8, 20), 0, 0.93, 0);          // hips
+  for (const s of [-1, 1]) {
+    part(new THREE.CapsuleGeometry(0.045, 0.5, 6, 12), s * 0.47, 1.37, 0, Math.PI / 2); // arm (T-pose)
+    part(new THREE.SphereGeometry(0.05, 16, 12), s * 0.78, 1.37, 0);                    // hand
+    part(new THREE.CapsuleGeometry(0.07, 0.72, 6, 14), s * 0.1, 0.48, 0);              // leg
+  }
+  return g;
+}
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+function frame(obj = modelRoot || placeholder) {
+  // the body as posed (skinned on the GPU, so its attributes hold the bind pose) plus the hair
+  const body = obj === modelRoot && boneMatrices && cpuGroups.flatMap(g => g.targets).find(t => t.pos.count === SKIN.n);
+  const box = new THREE.Box3();
+  if (body) {
+    const tmp = new Float32Array(body.pos.array.length);
+    skinInto(tmp, body.pos.array, boneMatrices);
+    modelRoot.updateMatrixWorld(true);
+    box.setFromArray(tmp).applyMatrix4(modelRoot.matrixWorld);
+    if (hairObj) box.union(new THREE.Box3().setFromObject(hairObj, true));
+  } else box.setFromObject(obj, true);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  const dist = Math.max(size.y, size.x * 0.8) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.15;
+  camera.near = dist / 100; camera.far = dist * 100; camera.updateProjectionMatrix();
+  camera.position.set(center.x, center.y, center.z + dist);
+  controls.target.copy(center); controls.update();
+  grid.position.set(center.x, box.min.y, center.z);
+  grid.scale.setScalar(Math.max(size.x, size.y, size.z) / 2);
+}
+
+// --- GLB pre-pass: pull sparse morph targets out so they can be blended on the CPU.
+// (GLTFLoader would expand them into dense per-vertex arrays: ~300 MB for the game mesh.)
+function takeSparseMorphs(buf) {
+  const dv = new DataView(buf);
+  if (buf.byteLength < 20 || dv.getUint32(0, true) !== 0x46546C67) return { buf, groups: [] };
+  const jsonLen = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
+  const binHdr = 20 + jsonLen;
+  if (binHdr + 8 > buf.byteLength) return { buf, groups: [] };
+  const binStart = binHdr + 8;
+  const views = json.bufferViews || [], accs = json.accessors || [];
+  const IDX = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array };
+  const read = (viewIdx, off, Type, count) => {
+    const v = views[viewIdx];
+    const start = binStart + (v.byteOffset || 0) + (off || 0);
+    return new Type(buf.slice(start, start + count * Type.BYTES_PER_ELEMENT));
+  };
+  const sparseOnly = (i) => { const a = accs[i]; return a && a.sparse && a.bufferView === undefined && a.componentType === 5126 && a.type === 'VEC3' && IDX[a.sparse.indices.componentType]; };
+  const cache = new Map();
+  const readSparse = (i) => {
+    if (cache.has(i)) return cache.get(i);
+    const s = accs[i].sparse;
+    const r = { idx: read(s.indices.bufferView, s.indices.byteOffset, IDX[s.indices.componentType], s.count),
+                val: read(s.values.bufferView, s.values.byteOffset, Float32Array, s.count * 3) };
+    cache.set(i, r); return r;
+  };
+  const groups = new Map();
+  (json.meshes || []).forEach((m, mi) => {
+    const names = m.extras?.targetNames || [];
+    (m.primitives || []).forEach((p, pi) => {
+      const t = p.targets;
+      if (!t?.length || !t.every(x => x.POSITION !== undefined && sparseOnly(x.POSITION) && (x.NORMAL === undefined || sparseOnly(x.NORMAL)))) return;
+      const key = JSON.stringify(t);
+      if (!groups.has(key)) groups.set(key, {
+        prims: [],
+        morphs: t.map((x, k) => {
+          const P = readSparse(x.POSITION), N = x.NORMAL !== undefined ? readSparse(x.NORMAL) : null;
+          return { name: names[k] ?? `morph_${k}`, idx: P.idx, pos: P.val, nidx: N?.idx, nrm: N?.val };
+        }),
+      });
+      groups.get(key).prims.push(`${mi}/${pi}`);
+      delete p.targets;
+    });
+    if (groups.size) { delete m.weights; }
+  });
+  if (!groups.size) return { buf, groups: [] };
+  let jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+  const pad = (4 - jsonBytes.length % 4) % 4;
+  const rest = new Uint8Array(buf, binHdr);
+  const out = new Uint8Array(20 + jsonBytes.length + pad + rest.length);
+  const odv = new DataView(out.buffer);
+  odv.setUint32(0, 0x46546C67, true); odv.setUint32(4, 2, true); odv.setUint32(8, out.length, true);
+  odv.setUint32(12, jsonBytes.length + pad, true); odv.setUint32(16, 0x4E4F534A, true);
+  out.set(jsonBytes, 20); out.fill(0x20, 20 + jsonBytes.length, 20 + jsonBytes.length + pad);
+  out.set(rest, 20 + jsonBytes.length + pad);
+  return { buf: out.buffer, groups: [...groups.values()] };
+}
+
+let cpuGroups = [];   // [{ morphs, targets: [{ pos, nrm, basePos, baseNrm }], weights }]
+
+function styleModelMaterials(root) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const n = (o.material?.name || '').toLowerCase();
+    if (/lacrimal|cornea|tear|eyelash|lash|moisture|occlusion/.test(n)) { o.visible = false; return; }
+    if (/eye/.test(n)) o.material = new THREE.MeshStandardMaterial({ name: o.material.name, color: 0xe9e5df, roughness: 0.3 });
+    else if (/teeth|tongue|mouth/.test(n)) o.material = new THREE.MeshStandardMaterial({ name: o.material.name, color: 0xe4dac8, roughness: 0.4 });
+    else o.material = skinMat;
+  });
+}
+
+function loadModelBuffer(rawBuf, name) {
+  $('modelStatus').hidden = false; $('modelStatus').textContent = 'Loading the model…';   // hidden again once loaded
+  let pre;
+  try { pre = takeSparseMorphs(rawBuf); } catch (e) { pre = { buf: rawBuf, groups: [] }; }
+  return new Promise((resolve) => new GLTFLoader().parse(pre.buf, '', (gltf) => {
+    if (modelRoot) scene.remove(modelRoot);
+    hairObj = null; hairShown = null; hairMaterials.clear();
+    modelRoot = gltf.scene;
+    modelMorphIndex = new Map(); cpuGroups = [];
+    const names = new Set();
+    const addIndex = (n, entry) => {
+      names.add(n);
+      const k = norm(n);
+      if (!modelMorphIndex.has(k)) modelMorphIndex.set(k, []);
+      modelMorphIndex.get(k).push(entry);
+    };
+    // CPU (sparse) morph groups
+    const primToGroup = new Map();
+    for (const g of pre.groups) {
+      const grp = { morphs: g.morphs, targets: [], weights: new Float32Array(g.morphs.length) };
+      cpuGroups.push(grp);
+      for (const p of g.prims) primToGroup.set(p, grp);
+      g.morphs.forEach((m, k) => addIndex(m.name, { group: grp, k }));
+    }
+    let meshes = 0;
+    modelRoot.traverse((o) => {
+      if (!o.isMesh) return;
+      o.frustumCulled = false; // morphed bounds are unreliable
+      const a = gltf.parser.associations.get(o);
+      const grp = a && primToGroup.get(`${a.meshes}/${a.primitives}`);
+      if (grp) {
+        meshes++;
+        const pos = o.geometry.attributes.position, nrm = o.geometry.attributes.normal;
+        if (!grp.targets.some(t => t.pos === pos)) {
+          pos.setUsage(THREE.DynamicDrawUsage); nrm?.setUsage(THREE.DynamicDrawUsage);
+          grp.targets.push({ pos, nrm, basePos: pos.array.slice(), baseNrm: nrm ? nrm.array.slice() : null });
+        }
+      } else if (o.morphTargetDictionary) {   // ordinary (dense) glTF morphs: GPU path
+        meshes++;
+        for (const [n, idx] of Object.entries(o.morphTargetDictionary)) addIndex(n, { mesh: o, idx });
+      }
+    });
+    modelMorphNames = [...names];
+    if (CAT) setupBodyMaterials(modelRoot); else styleModelMaterials(modelRoot);
+    if (CAT) { const seen = new Set(); modelRoot.traverse((o) => { if (o.isMesh && o.visible && !seen.has(o.material)) { seen.add(o.material); addFilm(o.material); } }); }
+    setupSkinning(modelRoot); setupAnimMorphs();
+    scene.remove(placeholder); scene.add(modelRoot);
+    applyMorphs(); tickPose(0); frame();          // posed first, so the view frames the pose
+    renderMorphs(); applyLook();
+    $('modelStatus').hidden = true;
+    if (!modelMorphNames.length) toast('This model has no morph targets, so the sliders won’t change it.');
+    resolve(true);
+  }, (err) => { $('modelStatus').textContent = 'Model load failed.'; toast('Model load failed: ' + (err.message || err)); resolve(false); }));
+}
+
+// Morph name (case/punctuation-insensitive) first; otherwise the game's slider label
+// (catalog.morphLabels, e.g. "body athletic" = "Fitness Size"), as presets store some morphs by label.
+let labelIndex = null, labelIndexFor = null;
+function lookupMorph(name) {
+  const direct = modelMorphIndex.get(norm(name));
+  if (direct) return { hits: direct, key: norm(name), alias: false };
+  if (labelIndexFor !== CAT) {
+    labelIndexFor = CAT; labelIndex = new Map();
+    for (const [morph, label] of Object.entries(CAT?.morphLabels || {})) {
+      const k = norm(label);
+      if (!labelIndex.has(k)) labelIndex.set(k, []);
+      labelIndex.get(k).push(morph);
+    }
+  }
+  for (const morph of labelIndex.get(norm(name)) || []) {
+    const hits = modelMorphIndex.get(norm(morph));
+    if (hits) return { hits, key: norm(morph), alias: true, target: morph };
+  }
+  return null;
+}
+
+// Like the game's SetMorphTarget: keys apply in preset order and a later key for the same morph
+// (e.g. "voluptuous" then "body voluptuous") overwrites the earlier value.
+function applyMorphs() {
+  if (!modelRoot) return;
+  for (const list of modelMorphIndex.values()) for (const e of list) if (e.mesh) e.mesh.morphTargetInfluences[e.idx] = 0;
+  for (const g of cpuGroups) g.weights.fill(0);
+  for (const [n, v] of Object.entries(S.doc[MORPH_SET] || {})) {
+    if (typeof v !== 'number') continue;
+    const r = lookupMorph(n);
+    if (r) for (const e of r.hits) { if (e.mesh) e.mesh.morphTargetInfluences[e.idx] = v; else e.group.weights[e.k] = v; }
+  }
+  for (const g of cpuGroups) blendGroup(g);
+  applyAnimMorphs(lastCurves, true);
+}
+
+// (bind space: the pose is applied on the GPU)
+function blendGroup(g) {
+  for (const t of g.targets) {
+    const P = t.pos.array, N = t.nrm?.array;
+    P.set(t.basePos); if (N) N.set(t.baseNrm);
+    let any = false;
+    g.weights.forEach((w, k) => {
+      if (!w) return;
+      any = true;
+      const m = g.morphs[k], idx = m.idx, d = m.pos;
+      for (let j = 0; j < idx.length; j++) { const i = idx[j] * 3, q = j * 3; P[i] += w * d[q]; P[i + 1] += w * d[q + 1]; P[i + 2] += w * d[q + 2]; }
+      if (N && m.nrm) {
+        const ni = m.nidx, nd = m.nrm;
+        for (let j = 0; j < ni.length; j++) { const i = ni[j] * 3, q = j * 3; N[i] += w * nd[q]; N[i + 1] += w * nd[q + 1]; N[i + 2] += w * nd[q + 2]; }
+      }
+    });
+    if (N && any) for (let i = 0; i < N.length; i += 3) {
+      const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l;
+    }
+    saveAnimBase(g, t);
+    t.pos.needsUpdate = true; if (t.nrm) t.nrm.needsUpdate = true;
+  }
+}
+
+let morphRaf = 0;
+const scheduleMorphs = () => { if (!morphRaf) morphRaf = requestAnimationFrame(() => { morphRaf = 0; applyMorphs(); }); };
+
+function applyLook() {
+  const t = S.doc.skinTint;
+  if (isColor(t)) skinMat.color.setRGB(Math.min(1, t.r * 1.8), Math.min(1, t.g * 1.8), Math.min(1, t.b * 1.8), THREE.LinearSRGBColorSpace);
+  if (!CAT) return;
+  // skin: the game's default tint leaves the textures unchanged; other tints scale relative to it
+  const def = CAT.defaultSkinTint || [1, 1, 1];
+  const tint = isColor(t) ? [t.r / def[0], t.g / def[1], t.b / def[2]].map(x => Math.min(3, Math.max(0, x))) : [1, 1, 1];
+  const set = CAT.skinSets?.[S.doc.skinTextureIndex];
+  for (const m of skinMaterials) {
+    m.color.setRGB(...tint, THREE.LinearSRGBColorSpace);
+    const p = m.userData.part && set?.[m.userData.part];
+    if (p) { setTex(m, 'map', p.diffuse, true); setTex(m, 'normalMap', p.normal, false); }
+  }
+  updateColorLayers();
+  updateEyes();
+  updateHair();
+}
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => { tickPose(Math.min(0.1, clock.getDelta())); refreshHairShadow(); controls.update(); renderer.render(scene, camera); });
+
+// ---------- wiring ----------
+$('btnProject').onclick = async () => { if (await confirmDiscard()) pickFolders(); };
+$('btnNew').onclick = async () => { if (await confirmDiscard()) { loadDoc(structuredClone(TEMPLATE), 'new_preset.json'); S.fileMtime = null; } };
+$('btnOpen').onclick = openFile;
+$('btnSave').onclick = save;
+$('btnSaveAs').onclick = saveAs;
+$('btnShowDir').onclick = showFolder;
+$('btnFrame').onclick = () => frame();
+$('btnPause').onclick = togglePause;
+$('morphFilter').oninput = renderMorphs;
+$('showAll').onchange = renderMorphs;
+$('onlyNonZero').onchange = renderMorphs;
+$('btnZero').onclick = () => {
+  const b = S.doc[MORPH_SET]; for (const k of Object.keys(b)) b[k] = 0;
+  setDirty(); renderMorphs(); applyMorphs(); syncRaw();
+};
+$('btnApplyRaw').onclick = applyRaw;
+for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => {
+  for (const x of document.querySelectorAll('.tabs button')) x.classList.toggle('active', x === b);
+  for (const t of ['morphs', 'look', 'raw']) $('tab-' + t).hidden = t !== b.dataset.tab;
+  if (b.dataset.tab === 'raw') { $('raw').value = ueStringify(S.doc); $('rawMsg').textContent = ''; }
+};
+addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const k = e.key.toLowerCase();
+  if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); }
+  else if (k === 'o') { e.preventDefault(); openFile(); }
+});
+addEventListener('beforeunload', (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+resize(); renderDocName(); renderAll(); frame();
+
+// Folders from last time (or ask for them on first start), the last preset, then keep the list up to date.
+(async () => {
+  FOLDERS = await invoke('config_get');
+  if (!FOLDERS) {
+    toast('Choose the models folder, then the presets folder', 6000);
+    if (!await pickFolders()) return;
+  } else {
+    await refreshFileList(true);
+    await openModels();
+  }
+  const last = localStorage.getItem('wi.preset');
+  // last preset: a full path, or a bare name from older versions. Files outside the presets folder were readable only
+  // because they were picked in a dialog, so after a restart they aren't reopened.
+  const lastPath = last && (/[\\/]/.test(last) ? last : inPresets(last));
+  if (lastPath && FOLDERS && !S.path && !S.dirty && (await presetMtime(lastPath)) != null) await openPath(lastPath);
+  setInterval(() => refreshFileList(), 1500);
+})();
+</script>
+</body>
+</html>
