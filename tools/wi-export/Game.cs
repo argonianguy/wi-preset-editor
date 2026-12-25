@@ -63,15 +63,18 @@ static class Game
         }
     }
 
-    public static string ToolsDir
+    /// The repository's tools folder when run from a build in it; null in the packaged version (tools/package.sh).
+    static readonly string? ToolsDir = FindToolsDir();
+    static string? FindToolsDir()
     {
-        get
-        {
-            var d = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
-            return File.Exists(Path.Combine(d, "wi-export/wi-export.csproj")) ? d : Path.GetFullPath("..");
-        }
+        var d = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
+        return File.Exists(Path.Combine(d, "wi-export/wi-export.csproj")) ? d : null;
     }
-    public static string CacheDir => Path.Combine(ToolsDir, ".cache");
+    /// The packaged version's folder: the exporter is in its subfolder "exporter".
+    static string PackageDir => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+    /// Mappings and the Oodle library
+    public static string CacheDir => ToolsDir is { } t ? Path.Combine(t, ".cache") : PackageDir;
+    public static string ModelsDir => ToolsDir is { } t ? Path.GetFullPath(Path.Combine(t, "../models")) : Path.Combine(PackageDir, "models");
 
     public static DefaultFileProvider Mount()
     {

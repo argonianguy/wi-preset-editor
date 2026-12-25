@@ -21,24 +21,17 @@ with the exporter in this repository, and the files stay on your computer.
 - Wicked Island, installed through Steam
 - Linux. This is where the editor is developed and tested, with the game running through Proton. Windows is untested:
   the editor's code should be portable, but there are no build instructions for it yet.
-- About 200 MB of disk space for the exported model
-- To build it: git, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0),
-  [Rust](https://rustup.rs), a C++ compiler and the WebKitGTK 4.1 development files
-
-On Fedora:
-
-```bash
-sudo dnf install git gcc-c++ cargo webkit2gtk4.1-devel openssl-devel librsvg2-devel
-```
-
-On other distributions, see [Tauri's list of packages](https://v2.tauri.app/start/prerequisites/#linux).
-
-On an immutable system such as Bazzite or Silverblue, install those packages in a distrobox named `wi-build`. The
-build scripts use it automatically. The .NET SDK goes on the host.
+- About 300 MB of disk space
+- WebKitGTK 4.1. Most desktop distributions from 2022 or later have it or offer it (`webkit2gtk4.1` on Fedora,
+  `libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk-4.1` on Arch).
 
 ## Setup
 
-Run the commands from the folder you cloned this repository into.
+Download `wi-preset-editor-…-linux-x64.tar.gz` from the
+[releases page](https://github.com/argonianguy/wi-preset-editor/releases) and unpack it where you want to keep it. Run
+the commands below from that folder.
+
+To build it yourself instead, see [Building from source](#building-from-source).
 
 ### 1. Get the game's mappings
 
@@ -50,7 +43,7 @@ with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS).
    [experimental build](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/experimental-latest) `v4.0.0-82` works.
 3. Unpack it into `WickedIsland/Binaries/Win64` in the game's folder, so that `dwmapi.dll` and the `ue4ss` folder are
    next to the game's `.exe`.
-4. Copy the folder `tools/AutoDumpUSMAP` from this repository into `ue4ss/Mods`, and add this line to
+4. Copy the folder `AutoDumpUSMAP` from the download into `ue4ss/Mods`, and add this line to
    `ue4ss/Mods/mods.txt`:
 
    ```
@@ -65,19 +58,14 @@ with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS).
 
 6. Start the game, wait about 30 seconds in the main menu, and quit. There is now a `.usmap` file in the `ue4ss`
    folder.
-7. Copy it to `tools/.cache/WickedIsland.usmap` in this repository. The name has to match.
+7. Copy it to the unpacked folder, next to `wi-preset-editor`, as `WickedIsland.usmap`. The name has to match.
 8. Remove `dwmapi.dll` and the `ue4ss` folder from the game again, and clear the launch options.
 
 ### 2. Export the model
 
 ```bash
-tools/wi-export/build-natives.sh
-cd tools/wi-export
-dotnet run -- all
+exporter/wi-export all
 ```
-
-The first command builds a small library that reads the blinking and breathing animations. Without it the character
-still loads, but stands still.
 
 The exporter finds the game through Steam. If it can't, add `--game "/path/to/steamapps/common/Wicked Island"`. On
 the first run it also downloads the Oodle library, which it needs to unpack the game's files.
@@ -87,11 +75,11 @@ The result is in `models`.
 ### 3. Install the editor
 
 ```bash
-app/install.sh
+./install.sh
 ```
 
 This installs the editor for your user only, as `~/.local/bin/wi-preset-editor`, and adds **WI Preset Editor** to the
-app menu.
+app menu. You can also start `./wi-preset-editor` without installing it.
 
 ### 4. First start
 
@@ -131,7 +119,7 @@ presets at startup if you delete them.
 ## After a game update
 
 The model you exported keeps working. To pick up new content, repeat steps 1 and 2. If the game has moved to a newer
-Unreal Engine version, the exporter may need an update first (`GAME_UE5_8` in `tools/wi-export/Game.cs`).
+Unreal Engine version, the exporter may need an update first.
 
 ## Troubleshooting
 
@@ -141,7 +129,7 @@ Unreal Engine version, the exporter may need an update first (`GAME_UE5_8` in `t
 | `Wicked Island wasn't found in any Steam library` | Pass the folder with `--game`. |
 | The export fails after a game update | The mappings are out of date: repeat step 1. |
 | **Add tattoo** is greyed out | The model was exported with an older version. Export it again (step 2). |
-| There's no **Animated** button | The animation wasn't exported. Run `build-natives.sh`, then export again. |
+| There's no **Animated** button | The animation wasn't exported. If you built the exporter yourself, run `build-natives.sh`, then export again. |
 | `The models folder needs a catalog.json` | Choose the `models` folder itself, after a finished export. |
 
 ## Please don't share the exported files
@@ -149,6 +137,36 @@ Unreal Engine version, the exporter may need an update first (`GAME_UE5_8` in `t
 The `models` folder and the `.usmap` file come from the game. Keep them out of issues, pull requests
 and releases. The repository's `.gitignore` already excludes them. Preset `.json` files contain only slider values and
 colours.
+
+## Building from source
+
+You need git, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), [Rust](https://rustup.rs), a C++
+compiler and the WebKitGTK 4.1 development files. On Fedora:
+
+```bash
+sudo dnf install git gcc-c++ cargo webkit2gtk4.1-devel openssl-devel librsvg2-devel
+```
+
+On other distributions, see [Tauri's list of packages](https://v2.tauri.app/start/prerequisites/#linux). On an immutable
+system such as Bazzite or Silverblue, install those packages in a distrobox named `wi-build`: the build scripts use it
+automatically. The .NET SDK goes on the host.
+
+The setup is the same as above, except that:
+
+- in step 1, the mod is in `tools/AutoDumpUSMAP`, and the mappings go to `tools/.cache/WickedIsland.usmap`
+- in step 2, build and run the exporter like this:
+
+  ```bash
+  tools/wi-export/build-natives.sh
+  cd tools/wi-export
+  dotnet run -- all
+  ```
+
+  The first command builds a small library that reads the blinking and breathing animations. Without it the character
+  still loads, but stands still.
+- in step 3, `app/install.sh` builds the editor and installs it
+
+`tools/package.sh` makes the package for the releases page.
 
 ## Built with
 

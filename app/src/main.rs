@@ -76,7 +76,7 @@ fn config_get(state: State<AppState>) -> Option<Config> {
 #[tauri::command]
 fn config_set(state: State<AppState>, models: String, presets: String) -> Result<Config, String> {
     if !Path::new(&models).join("catalog.json").is_file() {
-        return Err("The models folder needs a catalog.json (run tools/wi-export \"all\" first).".into());
+        return Err("The models folder needs a catalog.json (run the exporter first).".into());
     }
     if !Path::new(&presets).is_dir() {
         return Err("The presets folder doesn't exist.".into());

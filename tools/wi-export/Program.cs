@@ -24,7 +24,7 @@ var cmd = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "body";
 var rest = args.SkipWhile(a => a == cmd).ToArray();
 string? Opt(string name) { int i = Array.IndexOf(rest, name); return i >= 0 && i + 1 < rest.Length ? rest[i + 1] : null; }
 bool Flag(string name) => rest.Contains(name);
-var modelsDir = Path.GetFullPath(Path.Combine(Game.ToolsDir, "..", "models"));
+var modelsDir = Game.ModelsDir;
 
 Game.Override = Opt("--game");
 CUE4Parse.FileProvider.DefaultFileProvider provider;
