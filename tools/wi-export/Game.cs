@@ -27,6 +27,17 @@ static class Game
         }
     }
 
+    /// The installed build according to Steam's manifest; null when the game isn't in a Steam library.
+    public static string? Build
+    {
+        get
+        {
+            var manifest = Path.GetFullPath(Path.Combine(GameDir, $"../../../appmanifest_{AppId}.acf"));
+            if (!File.Exists(manifest)) return null;
+            return File.ReadLines(manifest).Select(l => l.Split('"')).FirstOrDefault(p => p.Length >= 4 && p[1] == "buildid")?[3];
+        }
+    }
+
     static string FindGame()
     {
         static bool IsGame(string d) => Directory.Exists(Path.Combine(d, "Content/Paks"));

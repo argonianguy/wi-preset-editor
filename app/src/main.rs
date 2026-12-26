@@ -105,6 +105,39 @@ fn list_dir(state: State<AppState>, path: String) -> Result<Vec<Entry>, String> 
     Ok(out)
 }
 
+/// Steam's own folder and every library listed in its libraryfolders.vdf (native and Flatpak Steam, Windows).
+fn steam_libraries() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    let roots: Vec<PathBuf> = std::env::var_os("ProgramFiles(x86)").map(|p| PathBuf::from(p).join("Steam")).into_iter().collect();
+    #[cfg(not(windows))]
+    let roots: Vec<PathBuf> = dirs::home_dir().map(|home| vec![home.join(".local/share/Steam"), home.join(".steam/steam"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam")]).unwrap_or_default();
+    let mut libs = Vec::new();
+    for r in roots {
+        // lines like   "path"   "/run/media/.../SteamLibrary"
+        if let Ok(text) = fs::read_to_string(r.join("steamapps/libraryfolders.vdf")) {
+            libs.extend(text.lines().filter_map(|l| vdf_value(l, "path")).map(|p| PathBuf::from(p.replace("\\\\", "\\"))));
+        }
+        libs.insert(0, r);
+    }
+    libs
+}
+
+/// The value in a line of Valve's text format:   "key"   "value"
+fn vdf_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let parts: Vec<&str> = line.split('"').collect();
+    (parts.len() >= 4 && parts[1] == key).then(|| parts[3])
+}
+
+/// The installed build of the game, from Steam's manifest. The exporter writes the same number into the catalog.
+#[tauri::command]
+fn game_build() -> Option<String> {
+    steam_libraries().into_iter().find_map(|l| {
+        let text = fs::read_to_string(l.join("steamapps/appmanifest_1943730.acf")).ok()?;
+        text.lines().find_map(|l| vdf_value(l, "buildid")).map(String::from)
+    })
+}
+
 /// The game's own preset folder, if it can be found: %LOCALAPPDATA%\WickedIsland\Saved on Windows; on Linux the
 /// same folder inside Proton's prefix (compatdata/1943730) in any Steam library (native or Flatpak Steam).
 #[tauri::command]
@@ -116,24 +149,8 @@ fn suggest_presets_dir() -> Option<String> {
     }
     #[cfg(not(windows))]
     {
-        let home = dirs::home_dir()?;
-        let roots = [home.join(".local/share/Steam"), home.join(".steam/steam"),
-                     home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam")];
-        let mut libs: Vec<PathBuf> = Vec::new();
-        for r in &roots {
-            libs.push(r.clone());
-            // libraryfolders.vdf lists every library: lines like   "path"   "/run/media/.../SteamLibrary"
-            if let Ok(text) = fs::read_to_string(r.join("steamapps/libraryfolders.vdf")) {
-                for line in text.lines() {
-                    let parts: Vec<&str> = line.split('"').collect();
-                    if parts.len() >= 4 && parts[1] == "path" {
-                        libs.push(PathBuf::from(parts[3].replace("\\\\", "\\")));
-                    }
-                }
-            }
-        }
         let rel = "steamapps/compatdata/1943730/pfx/drive_c/users/steamuser/AppData/Local/WickedIsland/Saved";
-        libs.into_iter().find_map(|l| found(l.join(rel)))
+        steam_libraries().into_iter().find_map(|l| found(l.join(rel)))
     }
 }
 
@@ -215,7 +232,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState(Mutex::new(load_config()), Mutex::new(HashSet::new())))
-        .invoke_handler(tauri::generate_handler![config_get, config_set, list_dir, write_text, suggest_presets_dir, pick_open, pick_save, open_folder])
+        .invoke_handler(tauri::generate_handler![config_get, config_set, list_dir, write_text, suggest_presets_dir, game_build, pick_open, pick_save, open_folder])
         .register_uri_scheme_protocol("wifs", |ctx, request| {
             let state = ctx.app_handle().state::<AppState>();
             let raw = request.uri().path().trim_start_matches('/');

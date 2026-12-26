@@ -54,6 +54,8 @@ Not tested: Windows, and a build without `wi-build`.
 - **File access:** `main.rs` checks every access against the two configured folders and files picked in a dialog. It writes only `.json`, atomically (tmp + rename). `wifs://localhost/<percent-encoded path>` serves model files and presets.
 - **Config:** `~/.config/wi-preset-editor/config.json` (models folder, presets folder). The presets dialog suggests the game's `Saved` folder.
 - **Presets:** the open file is tracked by full path (`S.path`). The list is polled every 1.5 s; an open preset that changes on disk reloads unless it has unsaved edits.
+- **Undo** (`H`, `noteEdit`, `stepHistory`): whole documents as JSON. Every edit must call `setDirty()`; that's what records the step. While "saved version" is held, `S.doc` is the saved document, so nothing may edit or save then (`comparing`).
+- **Outdated export:** `catalog.gameBuild` is the Steam build it was exported from; `game_build` in `main.rs` reads the installed one. If they differ, a notice shows (once per build, if dismissed).
 - **Morphs:** only `longTermMorphs` (the saved design) is edited and previewed. `currentMorphs` is a live snapshot: kept as it is, visible only in Raw JSON.
 - **Older presets** have `eyeColorLeftIndex` / `eyeColorRightIndex` and lack `eyeColorIndex` and the eye glow. `lookFields` hides the former (and `tattooOpacity`, which the game doesn't use either) and always lists the latter; they're written only once changed.
 - **WebKitGTK:** native selects ignore page colours, so `select` uses `appearance: none`. Confirmations use the dialog plugin's `ask`, not `confirm()`.
@@ -106,7 +108,7 @@ light, and the post-process film curve, grading and LUT (`wiFilm`, `catalog.menu
 - **Morph labels:** `Morph Names` (`catalog.morphLabels`) maps morphs to slider labels. Presets sometimes use the label as the key, so both are resolved. Apply in preset order; a later key overwrites an earlier one. A few keys in the game's presets resolve to nothing in the game either.
 - **Hair colour:** `Root` texture is 0 at the scalp, 1 at the tip: `diffuse * mix(root, tip, Root ^ TipPower)`.
 - **Skin tint:** the preset's `skinTint` is the material's `Base Color`; the default leaves the textures unchanged.
-- **Lipstick:** `lipStickColor` and `lipStickIntensity` apply over the face material's fixed lips mask.
+- **Lipstick:** `lipStickColor` and `lipStickIntensity` apply over the face material's fixed lips mask, below the makeup. The strength isn't limited in the shader (the game's slider goes up to 2), only the resulting colour.
 
 ## Gotchas
 
