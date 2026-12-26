@@ -371,6 +371,9 @@ int ExportAll(string outDir)
     // colour-grading LUT of the character-creation screen (post-process volume of /Game/Levels/MainMenu2)
     catalog["menuLut"] = store.Export("/Game/CustomAssets/LUT/T_LUT_Filmic2_Menu", png: true);
 
+    // the editor compares this with the installed game, to tell when the export is older
+    if (Game.Build is { } build) catalog["gameBuild"] = build;
+
     File.WriteAllText(Path.Combine(outDir, "catalog.json"), catalog.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     long total = Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
     Console.WriteLine($"wrote {outDir}/catalog.json; models folder is {total / 1048576.0:F0} MB");

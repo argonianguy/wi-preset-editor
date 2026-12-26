@@ -54,6 +54,9 @@
   .seg[hidden], .status[hidden] { display: none; }
   #view canvas { display: block; width: 100%; height: 100%; }
   .overlay { position: absolute; left: 10px; top: 10px; right: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  #notice { position: absolute; left: 10px; bottom: 10px; max-width: 560px; display: flex; gap: 10px; align-items: center; padding: 8px 12px;
+    background: var(--panel2); border: 1px solid var(--accent); border-radius: 8px; }
+  #notice[hidden] { display: none; }
   .overlay .status { background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 6px; color: var(--dim); }
 
   #panel { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
@@ -113,6 +116,9 @@
     <button id="btnSave" class="primary" title="Ctrl+S">Save</button>
     <button id="btnSaveAs" title="Save under another name or in another folder (Ctrl+Shift+S)">Save as…</button>
     <span class="sep"></span>
+    <button id="btnUndo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+    <button id="btnRedo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>Redo</button>
+    <span class="sep"></span>
     <button id="btnShowDir" title="Show the presets folder in the file manager">Show folder</button>
     <span class="sep"></span>
     <span id="docName"></span>
@@ -131,8 +137,10 @@
           <button data-light="studio" title="Even, bright light: easier to judge shapes">Studio</button>
         </span>
         <button id="btnFrame">Reset view</button>
+        <button id="btnCompare" title="Hold to see the last saved version" disabled>Hold: saved version</button>
         <span class="status" id="modelStatus">No model loaded yet. Choose the folders (Folders…).</span>
       </div>
+      <div id="notice" hidden><span></span><button>Dismiss</button></div>
     </section>
     <aside id="panel">
       <div class="tabs">
@@ -208,8 +216,59 @@ async function readUrl(path) {
   if (!r.ok) throw new Error(await r.text());
   return r;
 }
-function setDirty(d = true) { S.dirty = d; renderDocName(); }
+function setDirty(d = true) { S.dirty = d; if (d) noteEdit(); renderDocName(); }
+
+// ---------- undo, redo and comparing with the saved version ----------
+// Whole documents as JSON (about 10 kB each). Every edit calls setDirty(); a step is complete when the mouse button is
+// released (one step per slider drag) or after a short pause (typing, the colour picker).
+const HISTORY_MAX = 200;
+const H = { steps: [], at: -1, saved: null, pending: false, timer: 0 };
+let pointerDown = false, comparing = null;      // comparing: the edited document, while the saved one is shown
+function resetHistory() {
+  clearTimeout(H.timer);
+  H.saved = JSON.stringify(S.doc); H.steps = [H.saved]; H.at = 0; H.pending = false;
+}
+const unsaved = () => JSON.stringify(S.doc) !== H.saved;      // e.g. edited while the file was being written
+function noteEdit() {
+  H.pending = true; clearTimeout(H.timer);
+  H.timer = setTimeout(() => pointerDown ? noteEdit() : completeStep(), 500);
+}
+function completeStep() {
+  clearTimeout(H.timer);
+  if (!H.pending || comparing) return;
+  H.pending = false;
+  const now = JSON.stringify(S.doc);
+  if (now === H.steps[H.at]) return;
+  H.steps.length = H.at + 1; H.steps.push(now);
+  if (H.steps.length > HISTORY_MAX) H.steps.shift();
+  H.at = H.steps.length - 1;
+  renderDocName();
+}
+function stepHistory(by) {
+  if (pointerDown || comparing) return;
+  completeStep();
+  const to = H.at + by;
+  if (to < 0 || to >= H.steps.length) return;
+  H.at = to; S.doc = JSON.parse(H.steps[to]);
+  S.dirty = H.steps[to] !== H.saved;
+  renderDocName(); renderAll();
+}
+// Only the preview changes; the sliders keep showing the edited version.
+function startCompare() {
+  if (comparing || !S.dirty || H.saved === null) return;
+  completeStep();
+  comparing = S.doc; S.doc = JSON.parse(H.saved);
+  $('btnCompare').classList.add('primary'); applyMorphs(); applyLook();
+}
+function endCompare() {
+  if (!comparing) return;
+  S.doc = comparing; comparing = null;
+  $('btnCompare').classList.remove('primary'); applyMorphs(); applyLook();
+}
+
 function renderDocName() {
+  $('btnUndo').disabled = !(H.at > 0 || H.pending); $('btnRedo').disabled = H.pending || H.at >= H.steps.length - 1;
+  $('btnCompare').disabled = !S.dirty;
   $('docName').innerHTML = `<b></b>${S.dirty ? ' <span class="dirty">● unsaved</span>' : ''}`;
   $('docName').querySelector('b').textContent = S.name;
   document.title = `${S.dirty ? '* ' : ''}${S.name} · WI Preset Editor`;
@@ -247,6 +306,7 @@ function parsePreset(text) {
 function loadDoc(doc, name, path = null) {
   S.doc = doc; S.name = name; S.path = path;
   for (const k of MORPH_SETS) if (!S.doc[k] || typeof S.doc[k] !== 'object') S.doc[k] = {};
+  comparing = null; resetHistory();
   setDirty(false);
   renderAll();
   highlightFile();
@@ -319,12 +379,15 @@ function highlightFile() {
   for (const b of $('fileList').querySelectorAll('button')) b.classList.toggle('active', !!S.path && inPresets(b.dataset.name) === S.path);
 }
 async function writePreset(path) {
+  completeStep();
+  const now = JSON.stringify(S.doc);
   await invoke('write_text', { path, contents: ueStringify(S.doc) });
+  H.saved = now;
   S.fileMtime = await presetMtime(path);
 }
 async function save() {
   if (!S.path) return saveAs();
-  try { await writePreset(S.path); setDirty(false); toast(`Saved ${S.name}`); await refreshFileList(); }
+  try { await writePreset(S.path); setDirty(unsaved()); toast(`Saved ${S.name}`); await refreshFileList(); }
   catch (e) { toast(`Save failed: ${e.message || e}`); }
 }
 async function saveAs() {
@@ -334,7 +397,7 @@ async function saveAs() {
   if (!path) return;
   try {
     await writePreset(path);
-    S.path = path; S.name = baseName(path); setDirty(false); localStorage.setItem('wi.preset', path);
+    S.path = path; S.name = baseName(path); setDirty(unsaved()); localStorage.setItem('wi.preset', path);
     await refreshFileList(true); toast(`Saved ${S.name}`);
   } catch (e) { toast(`Save failed: ${e.message || e}`); }
 }
@@ -751,9 +814,20 @@ async function openModels() {
     renderPoseMenu();
     await loadModelBuffer(await (await readModelFile(CAT.body)).arrayBuffer(), CAT.body);
     renderLook();
+    checkGameBuild();
     return true;
   } catch (e) { toast('Could not load the model: ' + (e.message || e)); return false; }
 }
+
+// The catalog has the Steam build of the game it was exported from (none in older exports: then there's nothing to compare).
+async function checkGameBuild() {
+  const box = $('notice'), build = CAT?.gameBuild ? await invoke('game_build').catch(() => null) : null;
+  box.hidden = !build || build === CAT?.gameBuild || localStorage.getItem('wi.dismissedBuild') === build;
+  if (box.hidden) return;
+  box.querySelector('span').textContent = 'The game was updated after you exported the model. If something looks wrong or is missing, run the exporter again and restart the editor.';
+  box.querySelector('button').onclick = () => { localStorage.setItem('wi.dismissedBuild', build); box.hidden = true; };
+}
+addEventListener('focus', () => { if (CAT) checkGameBuild(); });
 
 const texCache = new Map();
 function loadTex(rel, srgb) {
@@ -808,7 +882,7 @@ function setupBodyMaterials(root) {
       mat.userData.part = /face|head/.test(n) ? 'face' : /torso/.test(n) ? 'torso' : /arm/.test(n) ? 'arms' : /leg/.test(n) ? 'legs' : null;
       const part = mat.userData.part, layers = addColorLayers(mat, { torso: 1, face: 2 }[part] || 0, part);
       if (part === 'torso') torsoLayers = layers;        // pubic hair
-      if (part === 'face') { faceLayers = layers; faceLips = entry.lips || null; }   // makeup, lipstick
+      if (part === 'face') { faceLayers = layers; faceLips = entry.lips || null; }   // lipstick, makeup
       skinMaterials.push(mat);
     }
     o.material = mat;
@@ -820,6 +894,8 @@ function setupBodyMaterials(root) {
 // torso material's makeup layer for it).
 // Face: makeup (MakeupMasks, makeupCOlor; its alpha is the strength) and lipstick (the face's "Lips Mask",
 // lipStickColor, lipStickIntensity), mirroring the face material's MakeupMask/MakeupColor and Lips Mask/Lipstick params.
+// As in the game's shader, lipstick comes first, then makeup, and the strength isn't limited: lipstick goes up to 2, which
+// exaggerates the colour. Only the result is limited.
 function addColorLayers(mat, count, part) {
   const layers = Array.from({ length: count }, () => ({ map: { value: null }, color: { value: new THREE.Color() }, amt: { value: 0 }, rel: null, loaded: null, want: 0 }));
   mat.onBeforeCompile = (sh) => {
@@ -834,8 +910,9 @@ function addColorLayers(mat, count, part) {
     layers.forEach((l, i) => {
       Object.assign(sh.uniforms, { [`layerMap${i}`]: l.map, [`layerColor${i}`]: l.color, [`layerAmt${i}`]: l.amt });
       decl += `uniform sampler2D layerMap${i};\nuniform vec3 layerColor${i};\nuniform float layerAmt${i};\n`;
-      code += `diffuseColor.rgb = mix( diffuseColor.rgb, layerColor${i}, clamp( layerAmt${i} * texture2D( layerMap${i}, vMapUv ).r, 0.0, 1.0 ) );\n`;
+      code += `diffuseColor.rgb = mix( diffuseColor.rgb, layerColor${i}, layerAmt${i} * texture2D( layerMap${i}, vMapUv ).r );\n`;
     });
+    code += 'diffuseColor.rgb = clamp( diffuseColor.rgb, 0.0, 1.0 );\n';
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + decl)
       .replace('#include <map_fragment>', `#include <map_fragment>\n#if defined( USE_MAP )\n${code}#endif`);
@@ -860,8 +937,8 @@ function updateColorLayers() {
   setColorLayer(torsoLayers?.[0], CAT.pubicMasks?.[S.doc.pubicHairIndex] || null,
     rgbOf(S.doc.pubicHairColor, CAT.defaultPubicColor || [0, 0, 0]), 1);
   const mk = S.doc.makeupCOlor;
-  setColorLayer(faceLayers?.[0], CAT.makeupMaskTex?.[S.doc.makeupMaskIndex] || null, rgbOf(mk), isColor(mk) ? Math.min(1, mk.a ?? 1) : 0);
-  setColorLayer(faceLayers?.[1], faceLips, rgbOf(S.doc.lipStickColor), Math.min(1, S.doc.lipStickIntensity ?? 0));
+  setColorLayer(faceLayers?.[0], faceLips, rgbOf(S.doc.lipStickColor), S.doc.lipStickIntensity ?? 0);
+  setColorLayer(faceLayers?.[1], CAT.makeupMaskTex?.[S.doc.makeupMaskIndex] || null, rgbOf(mk), isColor(mk) ? Math.min(1, mk.a ?? 1) : 0);
 }
 
 // ---------- tattoos ----------
@@ -1204,7 +1281,7 @@ const INDEX_TABLES = {
   makeupMaskIndex:    { count: () => CAT?.makeupMasks?.length ?? 32, name: (i) => CAT?.makeupMasks?.[i] },
 };
 // Slider ranges for the plain number fields (widened automatically if a preset goes beyond them)
-const FLOAT_RANGES = { lipStickIntensity: [0, 1], eyeEmissiveStrength: [0, 20], tattooEmissive: [0, 7] };
+const FLOAT_RANGES = { lipStickIntensity: [0, 2], eyeEmissiveStrength: [0, 20], tattooEmissive: [0, 7] };
 
 // One row in the same layout as a morph slider: [spacer] [label] [slider] [number] [spacer]
 function sliderRow({ label, title, value, min, max, step, int, onChange, hint }) {
@@ -1895,6 +1972,18 @@ $('btnOpen').onclick = openFile;
 $('btnSave').onclick = save;
 $('btnSaveAs').onclick = saveAs;
 $('btnShowDir').onclick = showFolder;
+$('btnUndo').onclick = () => stepHistory(-1);
+$('btnRedo').onclick = () => stepHistory(1);
+$('btnCompare').onpointerdown = (e) => { if (e.button === 0) startCompare(); };
+addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const t of ['pointerup', 'pointercancel', 'blur', 'pointermove']) addEventListener(t, (e) => {
+  if (t === 'blur' && e.target !== window) return;
+  if (t === 'pointermove' && (!pointerDown || e.buttons)) return;      // released where we didn't see it, e.g. over a menu
+  pointerDown = false; endCompare();
+  setTimeout(completeStep);      // after the slider's own last event
+}, true);
+// nothing may be edited or saved while the saved version is shown
+addEventListener('keydown', (e) => { if (comparing) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 $('btnFrame').onclick = () => frame();
 $('btnPause').onclick = togglePause;
 $('morphFilter').oninput = renderMorphs;
@@ -1915,6 +2004,10 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); }
   else if (k === 'o') { e.preventDefault(); openFile(); }
+  else if (k === 'z' || k === 'y') {
+    if (e.target.matches?.('textarea, input[type=search]')) return;      // these have their own undo
+    e.preventDefault(); stepHistory(k === 'y' || e.shiftKey ? 1 : -1);
+  }
 });
 addEventListener('beforeunload', (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 // Closing the window doesn't fire beforeunload. Tauri closes it after this handler, unless it was prevented.
@@ -1925,7 +2018,7 @@ window.__TAURI__.window.getCurrentWindow().onCloseRequested(async (e) => {
   try { if (!(await confirmDiscard())) e.preventDefault(); } finally { askingToClose = false; }
 });
 
-resize(); renderDocName(); renderAll(); frame();
+resize(); resetHistory(); renderDocName(); renderAll(); frame();
 
 // Folders from last time (or ask for them on first start), the last preset, then keep the list up to date.
 (async () => {
