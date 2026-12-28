@@ -50,6 +50,7 @@
   .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
   .seg button:last-child { border-radius: 0 6px 6px 0; }
   .seg button:hover { position: relative; z-index: 1; }
+  #btnClothes.active { border-color: var(--accent); color: var(--accent); }
   .seg button.active { position: relative; z-index: 2; border-color: var(--accent); color: var(--accent); }
   .seg[hidden], .status[hidden] { display: none; }
   #view canvas { display: block; width: 100%; height: 100%; }
@@ -136,6 +137,7 @@
           <button data-light="game" title="The light and colours of the game's character-creation screen">Game light</button>
           <button data-light="studio" title="Even, bright light: easier to judge shapes">Studio</button>
         </span>
+        <button id="btnClothes" hidden>Clothes</button>
         <button id="btnFrame">Reset view</button>
         <button id="btnCompare" title="Hold to see the last saved version" disabled>Hold: saved version</button>
         <span class="status" id="modelStatus">No model loaded yet. Choose the folders (Folders…).</span>
@@ -632,6 +634,11 @@ function injectSkinning(sh) {
     .replace('#include <skinning_vertex>', `#include <skinning_vertex>
       transformed = vec3(dot(wiR0, vec4(transformed, 1.0)), dot(wiR1, vec4(transformed, 1.0)), dot(wiR2, vec4(transformed, 1.0)));`);
 }
+function skinShadowMaterial() {      // shadows follow the pose
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.onBeforeCompile = injectSkinning; m.customProgramCacheKey = () => 'wi-skin-shadow';
+  return m;
+}
 function setupSkinning(root) {
   boneMatrices = null; boneUniform.value?.dispose(); boneUniform.value = null;
   if (!SKIN) return;
@@ -639,12 +646,15 @@ function setupSkinning(root) {
   const tex = new THREE.DataTexture(boneMatrices, SKIN.nb * 3, 1, THREE.RGBAFormat, THREE.FloatType);
   tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false;
   boneUniform.value = tex;
-  const jb = new THREE.InterleavedBuffer(Float32Array.from(SKIN.J), 8), wb = new THREE.InterleavedBuffer(SKIN.W, 8);
+  skinMeshes(root, SKIN);
+}
+// Skins a model's meshes with `n` vertices by these weights (J: the body's bones, W: 8 per vertex).
+function skinMeshes(root, { n, J, W }) {
+  const jb = new THREE.InterleavedBuffer(Float32Array.from(J), 8), wb = new THREE.InterleavedBuffer(W, 8);
   const done = new Set();
-  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });     // shadows follow the pose
-  depth.onBeforeCompile = injectSkinning; depth.customProgramCacheKey = () => 'wi-skin-shadow';
+  const depth = skinShadowMaterial();
   root.traverse((o) => {
-    if (!o.isMesh || o.geometry.attributes.position?.count !== SKIN.n) return;
+    if (!o.isMesh || o.geometry.attributes.position?.count !== n) return;
     const g = o.geometry;
     g.setAttribute('wiJ0', new THREE.InterleavedBufferAttribute(jb, 4, 0)); g.setAttribute('wiJ1', new THREE.InterleavedBufferAttribute(jb, 4, 4));
     g.setAttribute('wiW0', new THREE.InterleavedBufferAttribute(wb, 4, 0)); g.setAttribute('wiW1', new THREE.InterleavedBufferAttribute(wb, 4, 4));
@@ -813,6 +823,7 @@ async function openModels() {
     await loadLut();
     renderPoseMenu();
     await loadModelBuffer(await (await readModelFile(CAT.body)).arrayBuffer(), CAT.body);
+    await loadClothes();
     renderLook();
     checkGameBuild();
     return true;
@@ -1168,6 +1179,95 @@ async function updateHair() {
     m.userData.hair.rootColor.value.setRGB(...root, THREE.LinearSRGBColorSpace);
     m.userData.hair.tipColor.value.setRGB(...tip, THREE.LinearSRGBColorSpace);
   }
+}
+
+// ---------- clothes ----------
+// What the game's character-creation screen puts on (catalog.clothes), with a button like the game's: it only shows or hides
+// them. They follow the body's bones and morphs: their morphs join the body's index under the same names.
+const CLOTHES_CUTOFF = 1 / 3;      // Unreal's default for masked materials
+let clothesOn = (() => { try { return localStorage.getItem('wi.clothes') !== '0'; } catch { return true; } })();
+let clothes = [];
+function renderClothesButton() {
+  const b = $('btnClothes'), have = clothes.length > 0;
+  b.hidden = !CAT || !SKIN; b.disabled = !have;
+  b.classList.toggle('active', have && clothesOn); b.setAttribute('aria-pressed', have && clothesOn);
+  b.title = have ? 'Show or hide the clothes of the character-creation screen (not part of the preset)' : 'Run the exporter again to get the clothes';
+}
+function showClothes(on) {
+  clothesOn = on;
+  try { localStorage.setItem('wi.clothes', on ? '1' : '0'); } catch { /* no storage */ }
+  for (const c of clothes) c.visible = on;
+  renderClothesButton();
+}
+function makeClothMaterial(me) {
+  const m = new THREE.MeshStandardMaterial({ name: me?.material || 'cloth', roughness: 0.9, side: THREE.DoubleSide });
+  setTex(m, 'map', me?.diffuse, true);
+  setTex(m, 'normalMap', me?.normal, false);
+  if (me?.orm) loadTex(me.orm, false).then(t => {      // ambient occlusion, roughness, metal; alpha: the cut-out
+    if (!t) return;
+    m.aoMap = m.roughnessMap = m.metalnessMap = t; m.roughness = m.metalness = 1; m.needsUpdate = true;
+  });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      #ifdef USE_ROUGHNESSMAP
+        if ( texture2D( roughnessMap, vRoughnessMapUv ).a < ${CLOTHES_CUTOFF.toFixed(3)} ) discard;
+      #endif`);
+  };
+  m.customProgramCacheKey = () => 'wi-cloth';
+  return m;
+}
+// (three.js sets a shadow material's own map and alphaTest from the visible material, so the cut-out has its own uniform)
+function clothShadowMaterial(orm) {
+  const m = skinShadowMaterial(), cut = { value: null };
+  loadTex(orm, false).then(t => { cut.value = t; });
+  m.onBeforeCompile = (sh) => {
+    injectSkinning(sh);
+    sh.uniforms.wiCut = cut;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 wiUv;').replace('#include <begin_vertex>', '#include <begin_vertex>\nwiUv = uv;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D wiCut; varying vec2 wiUv;')
+      .replace('#include <alphatest_fragment>', `if ( texture2D( wiCut, wiUv ).a < ${CLOTHES_CUTOFF.toFixed(3)} ) discard;`);
+  };
+  m.customProgramCacheKey = () => 'wi-cloth-shadow';
+  return m;
+}
+// { root, groups } of one piece, ready to join the body
+async function loadClothing(entry) {
+  const [glb, skin] = await Promise.all([entry.file, entry.skin].map(async f => (await readModelFile(f)).arrayBuffer()));
+  const n = entry.vertices, K = SKIN.K, pre = takeSparseMorphs(glb);
+  if (skin.byteLength !== n * K * 6) throw new Error('unexpected size');
+  const gltf = await new GLTFLoader().parseAsync(pre.buf, ''), root = gltf.scene;
+  root.name = entry.name;
+  const mats = new Map();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    const me = entry.materials?.[o.material?.name];
+    if (!mats.has(me)) { const m = makeClothMaterial(me); addFilm(m); mats.set(me, m); }
+    o.material = mats.get(me);
+  });
+  skinMeshes(root, { n, J: new Uint16Array(skin, 0, n * K), W: new Float32Array(skin, n * K * 2, n * K) });
+  root.traverse((o) => {      // the cut-out in the shadows too
+    const me = o.isMesh && [...mats].find(([, m]) => m === o.material)?.[0];
+    if (!me?.orm) return;
+    o.customDepthMaterial = clothShadowMaterial(me.orm);
+  });
+  return { root, groups: collectMorphs(gltf, pre.groups) };
+}
+async function loadClothes() {
+  clothes = [];
+  const body = modelRoot;
+  const got = SKIN ? await Promise.all((CAT.clothes || []).map(e => loadClothing(e).catch(err => { toast(`Clothes ${e.name}: ${err.message || err}`); return null; }))) : [];
+  if (modelRoot !== body) return;      // another model was loaded meanwhile
+  for (const c of got) {
+    if (!c) continue;
+    for (const g of c.groups) {
+      cpuGroups.push(g);
+      g.morphs.forEach((m, k) => modelMorphIndex.get(norm(m.name))?.push({ group: g, k }));
+    }
+    clothes.push(c.root); modelRoot.add(c.root);
+  }
+  if (clothes.length) { setupAnimMorphs(); applyMorphs(); }
+  showClothes(clothesOn);
 }
 
 // ---------- morph categorisation ----------
@@ -1813,6 +1913,25 @@ function takeSparseMorphs(buf) {
 
 let cpuGroups = [];   // [{ morphs, targets: [{ pos, nrm, basePos, baseNrm }], weights }]
 
+// takeSparseMorphs' groups, connected to the loaded model's meshes
+function collectMorphs(gltf, taken) {
+  const byPrim = new Map();
+  const groups = taken.map((g) => {
+    const grp = { morphs: g.morphs, targets: [], weights: new Float32Array(g.morphs.length) };
+    for (const p of g.prims) byPrim.set(p, grp);
+    return grp;
+  });
+  gltf.scene.traverse((o) => {
+    const a = o.isMesh && gltf.parser.associations.get(o), grp = a && byPrim.get(`${a.meshes}/${a.primitives}`);
+    if (!grp) return;
+    const pos = o.geometry.attributes.position, nrm = o.geometry.attributes.normal;
+    if (grp.targets.some(t => t.pos === pos)) return;
+    pos.setUsage(THREE.DynamicDrawUsage); nrm?.setUsage(THREE.DynamicDrawUsage);
+    grp.targets.push({ pos, nrm, basePos: pos.array.slice(), baseNrm: nrm ? nrm.array.slice() : null });
+  });
+  return groups;
+}
+
 function styleModelMaterials(root) {
   root.traverse((o) => {
     if (!o.isMesh) return;
@@ -1832,7 +1951,7 @@ function loadModelBuffer(rawBuf, name) {
     if (modelRoot) scene.remove(modelRoot);
     hairObj = null; hairShown = null; hairMaterials.clear();
     modelRoot = gltf.scene;
-    modelMorphIndex = new Map(); cpuGroups = [];
+    modelMorphIndex = new Map(); clothes = [];
     const names = new Set();
     const addIndex = (n, entry) => {
       names.add(n);
@@ -1840,31 +1959,12 @@ function loadModelBuffer(rawBuf, name) {
       if (!modelMorphIndex.has(k)) modelMorphIndex.set(k, []);
       modelMorphIndex.get(k).push(entry);
     };
-    // CPU (sparse) morph groups
-    const primToGroup = new Map();
-    for (const g of pre.groups) {
-      const grp = { morphs: g.morphs, targets: [], weights: new Float32Array(g.morphs.length) };
-      cpuGroups.push(grp);
-      for (const p of g.prims) primToGroup.set(p, grp);
-      g.morphs.forEach((m, k) => addIndex(m.name, { group: grp, k }));
-    }
-    let meshes = 0;
+    cpuGroups = collectMorphs(gltf, pre.groups);      // sparse morphs
+    for (const g of cpuGroups) g.morphs.forEach((m, k) => addIndex(m.name, { group: g, k }));
     modelRoot.traverse((o) => {
       if (!o.isMesh) return;
       o.frustumCulled = false; // morphed bounds are unreliable
-      const a = gltf.parser.associations.get(o);
-      const grp = a && primToGroup.get(`${a.meshes}/${a.primitives}`);
-      if (grp) {
-        meshes++;
-        const pos = o.geometry.attributes.position, nrm = o.geometry.attributes.normal;
-        if (!grp.targets.some(t => t.pos === pos)) {
-          pos.setUsage(THREE.DynamicDrawUsage); nrm?.setUsage(THREE.DynamicDrawUsage);
-          grp.targets.push({ pos, nrm, basePos: pos.array.slice(), baseNrm: nrm ? nrm.array.slice() : null });
-        }
-      } else if (o.morphTargetDictionary) {   // ordinary (dense) glTF morphs: GPU path
-        meshes++;
-        for (const [n, idx] of Object.entries(o.morphTargetDictionary)) addIndex(n, { mesh: o, idx });
-      }
+      for (const [n, idx] of Object.entries(o.morphTargetDictionary || {})) addIndex(n, { mesh: o, idx });      // ordinary (dense) glTF morphs: GPU path
     });
     modelMorphNames = [...names];
     if (CAT) setupBodyMaterials(modelRoot); else styleModelMaterials(modelRoot);
@@ -1985,6 +2085,7 @@ for (const t of ['pointerup', 'pointercancel', 'blur', 'pointermove']) addEventL
 // nothing may be edited or saved while the saved version is shown
 addEventListener('keydown', (e) => { if (comparing) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 $('btnFrame').onclick = () => frame();
+$('btnClothes').onclick = () => showClothes(!clothesOn);
 $('btnPause').onclick = togglePause;
 $('morphFilter').oninput = renderMorphs;
 $('showAll').onchange = renderMorphs;

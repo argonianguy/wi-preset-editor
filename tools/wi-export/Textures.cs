@@ -124,7 +124,7 @@ class TextureStore(DefaultFileProvider provider, string modelsDir, int maxSize)
         return result;
     }
 
-    /// Picks diffuse / normal / alpha / root textures out of a material's parameters by name.
+    /// Picks diffuse / normal / alpha / root / orm (AO, roughness, metal) textures out of a material's parameters by name.
     public static Dictionary<string, string> Classify(Dictionary<string, string> p)
     {
         var r = new Dictionary<string, string>();
@@ -137,6 +137,7 @@ class TextureStore(DefaultFileProvider provider, string modelsDir, int maxSize)
                 n.Contains("normal") ? "normal" :
                 n.Contains("alpha") || n.Contains("opacity") ? "alpha" :
                 n == "root" ? "root" :
+                n == "aorm" ? "orm" :
                 n.Contains("diffuse") || n.Contains("basecolor") || n.Contains("albedo") || n == "bc" || n.Contains("colormap") ? "diffuse" : null;
             if (role != null && !r.ContainsKey(role)) r[role] = tex;
         }

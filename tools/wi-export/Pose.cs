@@ -29,26 +29,7 @@ static class Pose
         var refPose = mesh.ReferenceSkeleton.FinalRefBonePose;
         int nb = info.Length;
 
-        // skin weights: strongest MaxInfluences per vertex, renormalised
-        var verts = dto.LODs[0].Vertices;
-        var joints = new ushort[verts.Length * MaxInfluences];
-        var weights = new float[verts.Length * MaxInfluences];
-        for (int i = 0; i < verts.Length; i++)
-        {
-            var inf = (verts[i].Influences ?? []).Select(x => (Bone: (int)x.Bone, W: Convert.ToSingle(x.Weight)))
-                .Where(x => x.W > 0).OrderByDescending(x => x.W).Take(MaxInfluences).ToArray();
-            float sum = inf.Sum(x => x.W);
-            for (int k = 0; k < inf.Length; k++)
-            {
-                joints[i * MaxInfluences + k] = (ushort)inf[k].Bone;
-                weights[i * MaxInfluences + k] = sum > 0 ? inf[k].W / sum : 0;
-            }
-        }
-        using (var fs = File.Create(Path.Combine(outDir, skinFile)))
-        {
-            fs.Write(MemoryMarshal.AsBytes(joints.AsSpan()));
-            fs.Write(MemoryMarshal.AsBytes(weights.AsSpan()));
-        }
+        int vertices = WriteWeights(dto, Path.Combine(outDir, skinFile), b => b);
 
         var bind = ComponentSpace(info, i => Local(refPose[i].Rotation, refPose[i].Translation, refPose[i].Scale3D));
         var posesJson = new JsonObject();
@@ -86,10 +67,35 @@ static class Pose
         {
             ["file"] = skinFile,
             ["influences"] = MaxInfluences,
-            ["vertices"] = verts.Length,
+            ["vertices"] = vertices,
             ["bones"] = new JsonArray(info.Select(b => JsonValue.Create(b.Name.Text)).ToArray<JsonNode?>()),
             ["poses"] = posesJson,
         };
+    }
+
+    /// Skin weights: the strongest MaxInfluences per vertex, renormalised. `bone` maps the mesh's bones to the body's.
+    public static int WriteWeights(SkeletalMeshDto dto, string path, Func<int, int> bone)
+    {
+        var verts = dto.LODs[0].Vertices;
+        var joints = new ushort[verts.Length * MaxInfluences];
+        var weights = new float[verts.Length * MaxInfluences];
+        for (int i = 0; i < verts.Length; i++)
+        {
+            var inf = (verts[i].Influences ?? []).Select(x => (Bone: (int)x.Bone, W: Convert.ToSingle(x.Weight)))
+                .Where(x => x.W > 0).OrderByDescending(x => x.W).Take(MaxInfluences).ToArray();
+            float sum = inf.Sum(x => x.W);
+            for (int k = 0; k < inf.Length; k++)
+            {
+                joints[i * MaxInfluences + k] = (ushort)bone(inf[k].Bone);
+                weights[i * MaxInfluences + k] = sum > 0 ? inf[k].W / sum : 0;
+            }
+        }
+        using (var fs = File.Create(path))
+        {
+            fs.Write(MemoryMarshal.AsBytes(joints.AsSpan()));
+            fs.Write(MemoryMarshal.AsBytes(weights.AsSpan()));
+        }
+        return verts.Length;
     }
 
     static Matrix4x4 Local(FQuat q, FVector p, FVector s) =>
