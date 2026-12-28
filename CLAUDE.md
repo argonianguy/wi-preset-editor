@@ -23,7 +23,7 @@ in `README.md`; this file is for working on the code.
 - `tools/.cache/` (ignored): `WickedIsland.usmap`, Oodle, `CUE4Parse-Natives.so`
 - `tools/package.sh`: the download for users, `dist/wi-preset-editor-<version>-linux-x64.tar.gz` (ignored). `tools/licenses.py` collects the licenses for it. In the package, the mappings, Oodle and `models/` are next to the editor (`CacheDir`, `ModelsDir` in `Game.cs`).
 - `.github/workflows/linux.yml`: runs `package.sh` for version tags, or by hand on any branch (Actions > Linux build > Run workflow), e.g. after changing dependencies or the packaging. It builds in an Ubuntu 22.04 container, so that the programs also run on older systems (glibc).
-- `models/` (ignored): export output. `all` deletes and rewrites `tex/` and `hair/`.
+- `models/` (ignored): export output. `all` deletes and rewrites `tex/`, `hair/` and `clothes/`.
 
 ## Commands
 
@@ -31,7 +31,7 @@ in `README.md`; this file is for working on the code.
 app/install.sh                                # ~40 s
 tools/wi-export/build-natives.sh
 cd tools/wi-export && dotnet build
-dotnet bin/Debug/net10.0/wi-export.dll all    # body, textures, 41 hairstyles, animation, catalog.json (~10 s)
+dotnet bin/Debug/net10.0/wi-export.dll all    # body, textures, 41 hairstyles, clothes, animation, catalog.json (~10 s)
 ```
 
 If `dotnet` isn't on PATH, try `~/.dotnet/dotnet`. The build scripts use a distrobox named `wi-build` if there is one,
@@ -72,6 +72,17 @@ Eye look-at and physics are left out.
 - CUE4Parse returns additive clips already applied to the reference pose; `Anim.cs` takes the deltas back out. The editor applies them in mesh space, breathing included (its type is LocalSpaceBase, but the blueprint uses the mesh-space node).
 - Without `CUE4Parse-Natives.so` the export skips the animation.
 - Curve morphs (blinks, `Ribcage Size`) are added on top of the preset's values. Whether the game overrides instead isn't checked.
+
+### Clothes
+
+Button Clothes (on by default, like the game's): shows or hides `Cloth_Bra` and `Cloth_Loin`, the meshes on `Torso` and `Legs` of
+`BP_MenuCharacter`. The game's `OnToggleClothes` does the same and sets no skin masks.
+
+- `catalog.clothes`: per piece a GLB with the morphs that are also exported for the body, and `_skin.bin` with the body's bone numbers.
+  In the editor its morphs join `modelMorphIndex` under the body's names, so presets and curve morphs reach it (`loadClothes`).
+- The cut-out is in the alpha of the `AORM` texture (AO, roughness, metal). three.js overwrites a shadow material's `map` and
+  `alphaTest`, so `clothShadowMaterial` has its own uniform.
+- Without `catalog.clothes` (older exports) the button is greyed out.
 
 ### Light
 

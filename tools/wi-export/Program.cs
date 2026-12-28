@@ -70,7 +70,8 @@ HashSet<string> PresetMorphNames()
     return wanted;
 }
 
-(string File, string[] MaterialPaths, List<Glb.Section> Sections) WriteBody(string meshAsset, string outPath, bool allMorphs)
+// Returns the exported morphs' names.
+HashSet<string> WriteBody(string meshAsset, string outPath, bool allMorphs)
 {
     var mesh = MeshExport.LoadSkeletal(provider, meshAsset);
     var ex = MeshExport.Extract(mesh);
@@ -89,7 +90,7 @@ HashSet<string> PresetMorphNames()
     Glb.Write(outPath, mesh.Name, ex.Mesh, morphs);
     Console.WriteLine($"  wrote {outPath} ({new FileInfo(outPath).Length / 1048576.0:F1} MB)");
     ex.Dto.Dispose();
-    return (outPath, ex.MaterialPaths, ex.Mesh.Sections);
+    return morphs.Select(m => m.Name).ToHashSet();
 }
 
 int ExportBodyOnly()
@@ -166,7 +167,7 @@ JsonObject MaterialEntry(TextureStore store, string materialPath)
     var o = new JsonObject { ["material"] = Path.GetFileName(Game.PackagePath(materialPath)) };
     if (TextureStore.ScalarParams(provider, materialPath).TryGetValue("TipPower", out var tipPower)) o["tipPower"] = tipPower;
     foreach (var (role, tex) in roles)
-        if (store.Export(tex, png: role == "alpha", keepAlpha: role == "diffuse") is { } rel)
+        if (store.Export(tex, png: role == "alpha", keepAlpha: role is "diffuse" or "orm") is { } rel)
         {
             o[role] = rel;
             if (role == "diffuse" && store.WithAlpha.Contains(rel)) o["diffuseAlpha"] = true;   // cut-out lives in the diffuse alpha
@@ -226,14 +227,14 @@ int ExportAll(string outDir)
 {
     Directory.CreateDirectory(outDir);
     // generated output only: start clean so renamed/removed files don't linger
-    foreach (var sub in new[] { "tex", "hair" })
+    foreach (var sub in new[] { "tex", "hair", "clothes" })
         if (Directory.Exists(Path.Combine(outDir, sub))) Directory.Delete(Path.Combine(outDir, sub), true);
     var store = new TextureStore(provider, outDir, 2048);
     var catalog = new JsonObject { ["version"] = 1 };
 
     // body mesh + its own material textures
     var bodyFile = Path.GetFileName(Game.PackagePath(BodyMesh)) + ".glb";
-    var body = WriteBody(BodyMesh, Path.Combine(outDir, bodyFile), false);
+    var bodyMorphs = WriteBody(BodyMesh, Path.Combine(outDir, bodyFile), false);
     catalog["body"] = bodyFile;
     catalog["skin"] = WritePoses(outDir);
     var bodyMats = new JsonObject();
@@ -277,8 +278,9 @@ int ExportAll(string outDir)
     // body's "head" socket. Relative transform = the DataAsset's HairPosition; where it has no translation
     // (G2 packs) the component's default location from BP_MenuCharacter's Hair component applies.
     var bodyHead = MeshExport.BoneComponentSpace(bodyMesh, "head");
-    var menuHair = JsonNode.Parse(JsonConvert.SerializeObject(provider.LoadPackage(Game.PackagePath("/Game/Blueprints/BP_MenuCharacter") + ".uasset").GetExports()))!
-        .AsArray().First(e => e?["Name"]?.GetValue<string>() == "Hair_GEN_VARIABLE")!["Properties"]!;
+    var menuParts = JsonNode.Parse(JsonConvert.SerializeObject(provider.LoadPackage(Game.PackagePath("/Game/Blueprints/BP_MenuCharacter") + ".uasset").GetExports()))!.AsArray();
+    JsonNode? MenuPart(string name) => menuParts.FirstOrDefault(e => e?["Name"]?.GetValue<string>() == name + "_GEN_VARIABLE")?["Properties"];
+    var menuHair = MenuPart("Hair")!;
     var dl = menuHair["RelativeLocation"];
     var defaultHairLoc = Matrix4x4.CreateTranslation(dl?["X"]?.GetValue<float>() ?? 0, dl?["Y"]?.GetValue<float>() ?? 0, dl?["Z"]?.GetValue<float>() ?? 0);
     var dr = menuHair["RelativeRotation"];
@@ -326,6 +328,39 @@ int ExportAll(string outDir)
         hair.Add(entry);
     }
     catalog["hair"] = hair;
+
+    // The clothes of the character-creation screen (its button shows or hides these two). They follow the body's bones and morphs.
+    var clothes = new JsonArray();
+    var bodyBones = bodyMesh.ReferenceSkeleton.FinalRefBoneInfo.Select(b => b.Name.Text).ToList();
+    foreach (var part in new[] { "Torso", "Legs" })
+    {
+        var meshAsset = RefPath(MenuPart(part)?["SkeletalMesh"]);
+        if (meshAsset.Length == 0) { Console.WriteLine($"clothes: nothing on {part}"); continue; }
+        var mesh = MeshExport.LoadSkeletal(provider, meshAsset);
+        var ex = MeshExport.Extract(mesh);
+        var morphs = MeshExport.Morphs(mesh, ex.Mesh.VertexCount, bodyMorphs.Contains);
+        var name = Path.GetFileName(Game.PackagePath(meshAsset));
+        Glb.Write(Path.Combine(outDir, $"clothes/{name}.glb"), name, ex.Mesh, morphs);
+        // same bones as the body's, perhaps in another order; one that the body lacks counts as its parent
+        var bones = mesh.ReferenceSkeleton.FinalRefBoneInfo;
+        float off = 0;
+        int ToBody(int b)
+        {
+            int own = b, i;
+            while ((i = bodyBones.FindIndex(n => string.Equals(n, bones[b].Name.Text, StringComparison.OrdinalIgnoreCase))) < 0) b = bones[b].ParentIndex;
+            if (own == b) off = Math.Max(off, (MeshExport.BoneComponentSpace(mesh, bones[b].Name.Text).Translation - MeshExport.BoneComponentSpace(bodyMesh, bodyBones[i]).Translation).Length());
+            return i;
+        }
+        var toBody = Enumerable.Range(0, bones.Length).Select(b => new Lazy<int>(() => ToBody(b))).ToArray();
+        int n = Pose.WriteWeights(ex.Dto, Path.Combine(outDir, $"clothes/{name}_skin.bin"), b => toBody[b].Value);
+        var mats = new JsonObject();
+        foreach (var m in ex.Dto.Materials)
+            if (m.SlotName is { } slot && !mats.ContainsKey(slot) && m.Material?.ResolvedObject?.GetPathName() is { } mp) mats[slot] = MaterialEntry(store, mp);
+        ex.Dto.Dispose();
+        clothes.Add(new JsonObject { ["name"] = name, ["file"] = $"clothes/{name}.glb", ["skin"] = $"clothes/{name}_skin.bin", ["vertices"] = n, ["materials"] = mats });
+        Console.WriteLine($"clothes {name}: {n} verts, {morphs.Count} morphs, bones at most {off:F2} cm from the body's");
+    }
+    catalog["clothes"] = clothes;
 
     // pubic hair masks (pubicHairIndex), applied by the game through its tattoo layer; index 0 is "none"
     // names only (for the editor's index sliders): makeupMaskIndex -> MakeupMasks

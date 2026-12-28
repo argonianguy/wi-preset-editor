@@ -9,6 +9,7 @@ An unofficial desktop editor for **Wicked Island** character presets. Move the s
 - Hairstyle, hair position and size, hair, skin and eye colours, makeup and lipstick
 - Tattoos, including your own, and glowing eyes and tattoos
 - The pose and idle animation of the game's character-creation screen (with pause), or a plain A-pose
+- The clothes of that screen, to show or hide
 - Undo and redo, and a quick look back at the saved version
 - A raw JSON view for everything else
 
@@ -100,6 +101,9 @@ You can change both later with **Folders…**.
 
 **Game light** approximates the light and colour grading of the game's character-creation screen; **Studio** is an even, bright light for judging shapes. Colours still differ somewhat from the game, and its jiggle physics aren't reproduced.
 
+**Clothes** shows or hides the top and loincloth of the character-creation screen, as the button in the game does. They
+aren't part of a preset: saving doesn't change what your character wears.
+
 ### Tattoos
 
 Add and place tattoos at the bottom of the **Appearance** tab. All tattoos of a character share one colour and one glow
@@ -130,6 +134,7 @@ Unreal Engine version, the exporter may need an update first.
 | `Wicked Island wasn't found in any Steam library` | Pass the folder with `--game`. |
 | The export fails after a game update | The mappings are out of date: repeat step 1. |
 | **Add tattoo** is greyed out | The model was exported with an older version. Export it again (step 2). |
+| The **Clothes** button is greyed out | The model was exported with an older version. Export it again (step 2) and restart the editor. |
 | There's no **Animated** button | The animation wasn't exported. If you built the exporter yourself, run `build-natives.sh`, then export again. |
 | `The models folder needs a catalog.json` | Choose the `models` folder itself, after a finished export. |
 
